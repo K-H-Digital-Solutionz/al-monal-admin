@@ -56,24 +56,27 @@ class OrderController extends Controller
         // City counts from selected city_id (dropdown)
         $ordersByCity = City::query()
             ->withCount(['orders as open_count' => fn ($q) => $q->whereNotIn('status', [Order::STATUS_COMPLETED, Order::STATUS_CANCELLED])])
-            ->having('open_count', '>', 0)
-            ->orderByDesc('open_count')
             ->get()
-            ->map(fn ($c) => ['city' => $c->name, 'count' => $c->open_count]);
+            ->filter(fn ($c) => $c->open_count > 0)
+            ->sortByDesc('open_count')
+            ->map(fn ($c) => ['city' => $c->name, 'count' => $c->open_count])
+            ->values();
 
         $completedByCity = City::query()
             ->withCount(['orders as completed_count' => fn ($q) => $q->where('status', Order::STATUS_COMPLETED)])
-            ->having('completed_count', '>', 0)
-            ->orderByDesc('completed_count')
             ->get()
-            ->map(fn ($c) => ['city' => $c->name, 'count' => $c->completed_count]);
+            ->filter(fn ($c) => $c->completed_count > 0)
+            ->sortByDesc('completed_count')
+            ->map(fn ($c) => ['city' => $c->name, 'count' => $c->completed_count])
+            ->values();
 
         $cancelledByCity = City::query()
             ->withCount(['orders as cancelled_count' => fn ($q) => $q->where('status', Order::STATUS_CANCELLED)])
-            ->having('cancelled_count', '>', 0)
-            ->orderByDesc('cancelled_count')
             ->get()
-            ->map(fn ($c) => ['city' => $c->name, 'count' => $c->cancelled_count]);
+            ->filter(fn ($c) => $c->cancelled_count > 0)
+            ->sortByDesc('cancelled_count')
+            ->map(fn ($c) => ['city' => $c->name, 'count' => $c->cancelled_count])
+            ->values();
 
         $cityTotals = [
             'open'      => Order::whereNotIn('status', [Order::STATUS_COMPLETED, Order::STATUS_CANCELLED])->count(),
@@ -665,7 +668,7 @@ class OrderController extends Controller
                 \DB::raw("SUM(CASE WHEN payment_type = 'cod' THEN 1 ELSE 0 END) as cod_orders"),
                 \DB::raw("SUM(CASE WHEN payment_type = 'clear' THEN 1 ELSE 0 END) as paid_orders"),
                 \DB::raw('COALESCE(SUM(total), 0) as total_amount'),
-                \DB::raw("COALESCE(SUM(CASE WHEN payment_type = 'cod' THEN GREATEST(total - COALESCE(prepaid_amount,0), 0) ELSE 0 END), 0) as cod_amount"),
+                \DB::raw("COALESCE(SUM(CASE WHEN payment_type = 'cod' THEN CASE WHEN (total - COALESCE(prepaid_amount,0)) > 0 THEN (total - COALESCE(prepaid_amount,0)) ELSE 0 END ELSE 0 END), 0) as cod_amount"),
                 \DB::raw("COALESCE(SUM(CASE WHEN payment_type = 'clear' THEN total ELSE COALESCE(prepaid_amount, 0) END), 0) as paid_amount"),
                 \DB::raw('COALESCE(SUM(item_counts.quantity), 0) as items_count')
             )

@@ -1,0 +1,15 @@
+APP_NAME="Al Monal"
+APP_ENV=local
+APP_KEY=base64:Du2wMxlT0qFH0cm9Zr6RoBnJ4xAD63/vYyE6051mtJ8=
+APP_DEBUG=true
+APP_URL=http://127.0.0.1:8000
+DB_CONNECTION=mysql
+DB_HOST=localhost
+DB_SOCKET=/tmp/almonal-runtime/mysql.sock
+DB_DATABASE=al_monal_local
+DB_USERNAME=owais
+DB_PASSWORD=
+SESSION_DRIVER=database
+CACHE_STORE=database
+QUEUE_CONNECTION=sync
+MAIL_MAILER=log

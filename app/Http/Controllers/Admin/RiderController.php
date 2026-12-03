@@ -332,7 +332,14 @@ class RiderController extends Controller
         $dateTo = $request->get('date_to');
         $month = $request->get('month');
 
-        $applyOrderFilters = function ($query, string $dateColumnExpr = "COALESCE(completed_at, updated_at)") use ($paymentType, $dateFrom, $dateTo, $month) {
+        $monthKey = function (string $expr): string {
+            return \DB::connection()->getDriverName() === 'sqlite'
+                ? "strftime('%Y-%m', {$expr})"
+                : "DATE_FORMAT({$expr}, '%Y-%m')";
+        };
+        $cashDue = 'CASE WHEN (total - COALESCE(prepaid_amount, 0)) > 0 THEN (total - COALESCE(prepaid_amount, 0)) ELSE 0 END';
+
+        $applyOrderFilters = function ($query, string $dateColumnExpr = "COALESCE(completed_at, updated_at)") use ($paymentType, $dateFrom, $dateTo, $month, $monthKey) {
             if (in_array($paymentType, ['cod', 'clear'], true)) {
                 $query->where('payment_type', $paymentType);
             }
@@ -343,7 +350,7 @@ class RiderController extends Controller
                 $query->whereRaw("DATE({$dateColumnExpr}) <= ?", [$dateTo]);
             }
             if ($month && preg_match('/^\d{4}-\d{2}$/', $month)) {
-                $query->whereRaw("DATE_FORMAT({$dateColumnExpr}, '%Y-%m') = ?", [$month]);
+                $query->whereRaw($monthKey($dateColumnExpr).' = ?', [$month]);
             }
             return $query;
         };
@@ -399,7 +406,7 @@ class RiderController extends Controller
         $dayCash = $dayCashQ->select(
                 \DB::raw("DATE(COALESCE(cod_collected_at, completed_at, updated_at)) as day"),
                 \DB::raw('COUNT(*) as cash_orders'),
-                \DB::raw('SUM(GREATEST(total - COALESCE(prepaid_amount, 0), 0)) as cash_amount')
+                \DB::raw("SUM({$cashDue}) as cash_amount")
             )->groupBy('day')->orderByDesc('day')->get()->keyBy('day');
 
         $allDays = $dayCompleted->keys()->merge($dayCash->keys())->unique()->sortDesc()->values();
@@ -421,7 +428,7 @@ class RiderController extends Controller
         $monthCompleted = Order::where('assigned_rider_id', $rider->id)
             ->where('status', Order::STATUS_COMPLETED)
             ->select(
-                \DB::raw("DATE_FORMAT(COALESCE(completed_at, updated_at), '%Y-%m') as month"),
+                \DB::raw($monthKey('COALESCE(completed_at, updated_at)').' as month'),
                 \DB::raw('COUNT(*) as completed_count'),
                 \DB::raw("SUM(CASE WHEN payment_type = 'clear' THEN 1 ELSE 0 END) as clear_count"),
                 \DB::raw("SUM(CASE WHEN payment_type = 'cod' THEN 1 ELSE 0 END) as cod_order_count")
@@ -436,9 +443,9 @@ class RiderController extends Controller
                 $q->where('cod_settled', false)->orWhereNull('cod_settled');
             })
             ->select(
-                \DB::raw("DATE_FORMAT(COALESCE(cod_collected_at, completed_at, updated_at), '%Y-%m') as month"),
+                \DB::raw($monthKey('COALESCE(cod_collected_at, completed_at, updated_at)').' as month'),
                 \DB::raw('COUNT(*) as cash_orders'),
-                \DB::raw('SUM(GREATEST(total - COALESCE(prepaid_amount, 0), 0)) as cash_amount')
+                \DB::raw("SUM({$cashDue}) as cash_amount")
             )->groupBy('month')->orderByDesc('month')->get()->keyBy('month');
 
         $availableMonths = $monthCompleted->keys()->merge($monthCash->keys())->unique()->sortDesc()->values();

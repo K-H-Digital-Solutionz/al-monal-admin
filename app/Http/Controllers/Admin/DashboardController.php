@@ -45,10 +45,11 @@ class DashboardController extends Controller
             ->withCount(['orders as open_count' => function ($q) {
                 $q->whereNotIn('status', [Order::STATUS_COMPLETED, Order::STATUS_CANCELLED]);
             }])
-            ->having('open_count', '>', 0)
-            ->orderByDesc('open_count')
             ->get()
-            ->map(fn ($c) => ['city' => $c->name, 'count' => $c->open_count]);
+            ->filter(fn ($c) => $c->open_count > 0)
+            ->sortByDesc('open_count')
+            ->map(fn ($c) => ['city' => $c->name, 'count' => $c->open_count])
+            ->values();
 
         return view('admin.dashboard', compact(
             'stats',
