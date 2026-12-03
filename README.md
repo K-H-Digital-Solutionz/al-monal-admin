@@ -57,3 +57,7 @@ If you discover a security vulnerability within Laravel, please send an e-mail t
 ## License
 
 The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+
+## Production deployment
+
+See [Deploy Al Monal to cPanel](deploy/CPANEL.md) for the server layout, production environment file, SSH setup, and GitHub Actions workflow.
