@@ -46,6 +46,7 @@ ln -s "$shared/.env" .env
     { echo 'cPanel PHP CLI needs PHP 8.2+ and pdo_mysql.' >&2; exit 1; }
 test -s public/build/manifest.json
 printf '%s\n' "$release_id" > public/deploy-version.txt
+chmod 644 public/deploy-version.txt
 if [[ $composer == *.phar ]]; then
     "$php" "$composer" install --no-dev --no-interaction --prefer-dist --optimize-autoloader
 else
@@ -64,10 +65,21 @@ switch_to() {
 }
 switch_to "$release"
 
-if ! curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 10 "$url/up" > /dev/null ||
-   ! served_release=$(curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 10 \
-       "$url/deploy-version.txt?release=$release_id") ||
-   [[ $served_release != "$release_id" ]]; then
+echo 'Checking Laravel health endpoint (/up).'
+if ! curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 10 "$url/up" > /dev/null; then
+    check_error='Laravel health endpoint (/up) did not respond successfully.'
+else
+    echo 'Checking the public release marker (/deploy-version.txt).'
+    if ! served_release=$(curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 10 \
+        "$url/deploy-version.txt?release=$release_id"); then
+        check_error='The release marker (/deploy-version.txt) could not be fetched.'
+    elif [[ $served_release != "$release_id" ]]; then
+        check_error='The domain is not serving the newly activated release.'
+    fi
+fi
+
+if [[ -n ${check_error:-} ]]; then
+    echo "$check_error" >&2
     if [[ -n $previous ]]; then
         switch_to "$previous"
         echo 'Health check failed. Restored the previous code release. Applied migrations remain in the database.' >&2

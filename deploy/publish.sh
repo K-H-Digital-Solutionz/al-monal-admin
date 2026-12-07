@@ -37,10 +37,15 @@ archive="$temporary/laravel.tar.gz"
 
 # Package the committed Laravel source and the Vite build. Flutter source,
 # local configuration, uploads, and generated caches stay out of the release.
-mkdir "$temporary/source"
-git archive HEAD app artisan bootstrap config database deploy public resources routes composer.json composer.lock |
-    tar -xf - -C "$temporary/source"
-cp -R public/build "$temporary/source/public/build"
+# The outer temporary directory and SSH files remain private. The archived
+# source needs its normal permissions so cPanel can serve public files.
+(
+    umask 022
+    mkdir "$temporary/source"
+    git archive HEAD app artisan bootstrap config database deploy public resources routes composer.json composer.lock |
+        tar -xf - -C "$temporary/source"
+    cp -R public/build "$temporary/source/public/build"
+)
 tar -czf "$archive" -C "$temporary/source" .
 
 target="${CPANEL_USER}@${CPANEL_HOST}"
