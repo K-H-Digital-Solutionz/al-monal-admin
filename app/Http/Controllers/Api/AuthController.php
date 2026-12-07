@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Models\RiderActivityLog;
 use App\Models\RiderLocationLog;
 use Illuminate\Support\Facades\Schema;
 
@@ -71,6 +70,8 @@ class AuthController extends Controller
                     'vehicle_type'   => $rider->vehicle_type,
                     'vehicle_number' => $rider->vehicle_number,
                     'status'         => $rider->status,
+                    'duty_started_at' => $rider->duty_started_at?->toIso8601String(),
+                    'status_changed_at' => $rider->status_changed_at?->toIso8601String(),
                 ],
                 'token' => $token,
             ],
@@ -101,6 +102,8 @@ class AuthController extends Controller
                     'vehicle_type'   => $rider->vehicle_type,
                     'vehicle_number' => $rider->vehicle_number,
                     'status'         => $rider->status,
+                    'duty_started_at' => $rider->duty_started_at?->toIso8601String(),
+                    'status_changed_at' => $rider->status_changed_at?->toIso8601String(),
                     'last_lat'       => $rider->last_lat,
                     'last_lng'       => $rider->last_lng,
                 ] : null,
@@ -142,35 +145,7 @@ class AuthController extends Controller
         }
 
         $newStatus = $request->status;
-        $now = now();
-        $data = [
-            'status' => $newStatus,
-            'status_changed_at' => $now,
-            'last_active_at' => $now,
-        ];
-        if ($newStatus === 'active') {
-            $data['duty_started_at'] = $now;
-        }
-        $rider->update($data);
-
-        if (\Illuminate\Support\Facades\Schema::hasTable('rider_status_logs')) {
-            \App\Models\RiderStatusLog::create([
-                'rider_id' => $rider->id,
-                'status' => $newStatus,
-                'changed_at' => $now,
-            ]);
-        }
-
-        RiderActivityLog::record(
-            $rider->id,
-            'status_' . $newStatus,
-            'Rider went ' . $newStatus,
-            $newStatus === 'active'
-                ? 'Duty started at ' . optional($rider->duty_started_at)->toDateTimeString()
-                : 'Went inactive at ' . $now->toDateTimeString(),
-            null,
-            $request->user()->id
-        );
+        $rider->changeDutyStatus($newStatus, $request->user()->id);
 
         return response()->json([
             'success' => true,

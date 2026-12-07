@@ -77,6 +77,15 @@ class Order extends Model
     public const PAYMENT_COD   = 'cod';
     public const PAYMENT_CLEAR = 'clear';
 
+    public const CANCEL_REASONS = [
+        'changed_mind' => 'Customer changed their mind',
+        'did_not_order' => 'Customer did not place the order',
+        'no_money' => 'Customer does not have the money',
+        'visit_shop' => 'Customer wants to visit the shop',
+        'changed_location' => 'Customer changed the location',
+        'already_purchased' => 'Customer already purchased the item',
+    ];
+
     public static function statuses(): array
     {
         return [

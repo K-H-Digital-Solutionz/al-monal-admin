@@ -130,7 +130,9 @@
         <div class="col-md-4">
             <div class="text-muted small">Duty started</div>
             <strong>{{ optional($rider->duty_started_at)->format('d M Y, h:i A') ?? '—' }}</strong>
-            @if($rider->duty_started_at)<div class="small text-muted">{{ $rider->duty_started_at->diffForHumans() }}</div>@endif
+            @if($rider->status_changed_at && !$rider->isActive())
+                <div class="small text-muted">Off duty since {{ $rider->status_changed_at->format('d M Y, h:i A') }}</div>
+            @endif
         </div>
         <div class="col-md-4">
             <div class="text-muted small">Live location</div>
@@ -235,10 +237,10 @@
     </div>
 </div>
 
-{{-- Recent completed --}}
+
 <div class="card mt-4">
     <div class="card-body">
-        <h5 class="mb-3">Recent completed orders</h5>
+        <h5 class="mb-3">Completed and cancelled orders</h5>
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
                 <thead class="table-light">
@@ -248,7 +250,8 @@
                         <th>Payment</th>
                         <th class="text-end">Amount</th>
                         <th>COD</th>
-                        <th>Completed</th>
+                        <th>Status</th>
+                        <th>Closed at</th>
                         <th></th>
                     </tr>
                 </thead>
@@ -283,17 +286,22 @@
                                 —
                             @endif
                         </td>
+                        <td>
+                            @include('admin.partials.order-status', ['status' => $order->status])
+                            @if($order->cancel_reason)<div class="small text-muted">{{ $order->cancel_reason }}</div>@endif
+                        </td>
                         <td class="small text-muted">{{ optional($order->completed_at ?? $order->updated_at)->format('d M Y H:i') }}</td>
                         <td>
                             <a href="{{ route('admin.orders.show', $order) }}" class="btn btn-sm btn-outline-secondary">View</a>
                         </td>
                     </tr>
                     @empty
-                    <tr><td colspan="7" class="text-center text-muted py-4">No completed orders</td></tr>
+                    <tr><td colspan="8" class="text-center text-muted py-4">No completed or cancelled orders</td></tr>
                     @endforelse
                 </tbody>
             </table>
         </div>
+        <div class="mt-3">{{ $recentOrders->links() }}</div>
     </div>
 </div>
 

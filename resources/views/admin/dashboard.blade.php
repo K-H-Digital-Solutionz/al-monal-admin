@@ -8,34 +8,39 @@
     $canViewOrders = $user->hasPermission('orders.view') || $user->hasPermission('orders.manage');
     $canViewRiders = $user->hasPermission('riders.view') || $user->hasPermission('riders.manage');
     $statusTotal = max(1, $statusCounts->sum());
+    $largestCityQueue = max(1, $ordersByCity->max('count') ?? 0);
     $metrics = [
-        ['inboxes', (int) ($statusCounts['ORDER_CREATED'] ?? 0), 'Awaiting rider', 'Open dispatch queue', $canViewOrders ? route('admin.orders.index', ['status' => 'ORDER_CREATED']) : null],
+        ['x-circle', $stats['cancelled_orders'], 'Cancelled orders', 'Created in the last 7 days', $canViewOrders ? route('admin.orders.index', ['status' => 'CANCELLED', 'date_from' => $stats['date_from'], 'date_to' => $stats['date_to']]) : null],
+        ['inboxes', $stats['awaiting_rider'], 'Awaiting rider', 'Open dispatch queue', $canViewOrders ? route('admin.orders.index', ['status' => 'ORDER_CREATED']) : null],
         ['box-seam', $stats['active_orders'], 'Open orders', 'All open statuses', $canViewOrders ? route('admin.orders.index', ['status' => 'open']) : null],
         ['check2-circle', $stats['completed_orders'], 'Completed orders', 'Created in the last 7 days', $canViewOrders ? route('admin.orders.index', ['status' => 'COMPLETED', 'date_from' => $stats['date_from']]) : null],
         ['people', $stats['active_riders'] . ' / ' . $stats['total_riders'], 'Active riders', 'Active out of all riders', $canViewRiders ? route('admin.riders.index') : null],
     ];
 @endphp
-<div class="admin-page-heading">
+<div class="admin-page-heading dispatch-banner">
     <div>
         <h1>Dispatch overview</h1>
-        <p class="text-muted mb-0">Last 7 days · {{ $stats['period_label'] }}</p>
+        <p class="dispatch-period mb-0"><x-admin.icon name="calendar3" class="me-1" /> Last 7 days · {{ $stats['period_label'] }}</p>
     </div>
     <div class="admin-heading-actions">
         @if($canViewOrders)
-            <a class="btn btn-outline-secondary" href="{{ route('admin.orders.dailyHistory') }}"><x-admin.icon name="calendar3" class="me-1" /> Order history</a>
+            <a class="btn dispatch-secondary" href="{{ route('admin.orders.dailyHistory') }}"><x-admin.icon name="calendar3" class="me-1" /> Order history</a>
         @endif
         @if($user->hasPermission('orders.manage'))
-            <a class="btn btn-primary" href="{{ route('admin.orders.create') }}"><x-admin.icon name="plus-lg" class="me-1" /> New order</a>
+            <a class="btn dispatch-primary" href="{{ route('admin.orders.create') }}"><x-admin.icon name="plus-lg" class="me-1" /> New order</a>
         @endif
     </div>
 </div>
 
-<div class="row row-cols-2 row-cols-xl-4 g-3 mb-4">
+<div class="row row-cols-2 row-cols-md-3 row-cols-xl-5 g-3 mb-4">
     @foreach($metrics as [$icon, $value, $label, $period, $url])
         <div class="col">
             @if($url)<a href="{{ $url }}" class="admin-metric-link d-block h-100">@endif
-                <div class="card admin-metric">
-                    <span class="admin-metric-icon"><x-admin.icon :name="$icon" /></span>
+                <div class="card admin-metric admin-metric--{{ $icon }}">
+                    <div class="admin-metric-head">
+                        <span class="admin-metric-icon"><x-admin.icon :name="$icon" /></span>
+                        @if($url)<span class="admin-metric-arrow" aria-hidden="true">↗</span>@endif
+                    </div>
                     <strong class="admin-metric-value">{{ $value }}</strong>
                     <span class="fw-semibold">{{ $label }}</span>
                     <small class="text-muted">{{ $period }}</small>
@@ -82,9 +87,14 @@
             <div class="card-header"><h2 class="h6 fs-6 mb-0" id="cityWorkloadHeading">Open orders by city</h2></div>
             <div class="card-body">
                 @forelse($ordersByCity as $city)
-                    <div class="d-flex align-items-center justify-content-between gap-3 py-2 border-bottom">
-                        <span>{{ $city['city'] }}</span>
-                        <strong class="text-nowrap">{{ $city['count'] }}</strong>
+                    <div class="dispatch-city">
+                        <div class="d-flex align-items-center justify-content-between gap-3">
+                            <span>{{ $city['city'] }}</span>
+                            <strong class="text-nowrap">{{ $city['count'] }}</strong>
+                        </div>
+                        <div class="admin-status-track" aria-hidden="true">
+                            <span style="width: {{ round($city['count'] / $largestCityQueue * 100) }}%"></span>
+                        </div>
                     </div>
                 @empty
                     <p class="text-muted mb-0">No open orders in the city queue.</p>
@@ -95,21 +105,21 @@
 </div>
 
 <section class="card" aria-labelledby="statusHeading">
-    <div class="card-header"><h2 class="h6 fs-6 mb-0" id="statusHeading">Order status breakdown</h2></div>
+    <div class="card-header"><h2 class="h6 fs-6 mb-0" id="statusHeading">Order status breakdown · Last 7 days</h2></div>
     <div class="card-body">
         <div class="row row-cols-2 row-cols-md-3 row-cols-xl-4 g-3">
-            @foreach(\App\Models\Order::statuses() as $status)
+            @foreach(collect(\App\Models\Order::statuses())->sortBy(fn ($status) => $status !== \App\Models\Order::STATUS_CANCELLED) as $status)
                 @php $count = (int) ($statusCounts[$status] ?? 0); @endphp
                 <div class="col">
                     <div class="d-flex justify-content-between gap-2 mb-1 small">
                         @if($canViewOrders)
-                            <a href="{{ route('admin.orders.index', ['status' => $status]) }}" class="text-decoration-none">{{ $status === 'ORDER_CREATED' ? 'Awaiting rider' : Str::headline(strtolower($status)) }}</a>
+                            <a href="{{ route('admin.orders.index', ['status' => $status, 'date_from' => $stats['date_from'], 'date_to' => $stats['date_to']]) }}" class="text-decoration-none">{{ $status === 'ORDER_CREATED' ? 'Awaiting rider' : Str::headline(strtolower($status)) }}</a>
                         @else
                             <span>{{ $status === 'ORDER_CREATED' ? 'Awaiting rider' : Str::headline(strtolower($status)) }}</span>
                         @endif
                         <strong>{{ $count }}</strong>
                     </div>
-                    <div class="admin-status-track" aria-hidden="true"><span style="width: {{ round($count / $statusTotal * 100) }}%"></span></div>
+                    <div class="admin-status-track admin-status-track--{{ strtolower($status) }}" aria-hidden="true"><span style="width: {{ round($count / $statusTotal * 100) }}%"></span></div>
                 </div>
             @endforeach
         </div>

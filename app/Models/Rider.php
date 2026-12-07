@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 
 class Rider extends Model
 {
@@ -59,6 +60,45 @@ class Rider extends Model
     public function isActive(): bool
     {
         return $this->status === 'active';
+    }
+
+    public function changeDutyStatus(string $status, ?int $actorId = null): void
+    {
+        DB::transaction(function () use ($status, $actorId) {
+            $rider = self::whereKey($this->id)->lockForUpdate()->firstOrFail();
+            if ($rider->status === $status && $rider->status_changed_at
+                && ($status !== 'active' || $rider->duty_started_at)) {
+                return;
+            }
+
+            $changedAt = now();
+            $rider->update([
+                'status' => $status,
+                'status_changed_at' => $changedAt,
+                'last_active_at' => $changedAt,
+                'duty_started_at' => $status === 'active' ? $changedAt : $rider->duty_started_at,
+            ]);
+            $rider->statusLogs()->create(['status' => $status, 'changed_at' => $changedAt]);
+            RiderActivityLog::record(
+                $rider->id,
+                'status_' . $status,
+                $status === 'active' ? 'Rider went on duty' : 'Rider went off duty',
+                $changedAt->toDateTimeString(),
+                null,
+                $actorId
+            );
+        });
+        $this->refresh();
+    }
+
+    public function servesCity(?int $cityId): bool
+    {
+        return $this->cities()->whereKey($cityId)->exists();
+    }
+
+    public function scopeServingCity($query, ?int $cityId)
+    {
+        return $query->whereHas('cities', fn ($cities) => $cities->whereKey($cityId));
     }
 
     public function scopeActive($query)

@@ -39,6 +39,8 @@ class RiderModel {
   final String status;
   final double? lastLat;
   final double? lastLng;
+  final DateTime? dutyStartedAt;
+  final DateTime? statusChangedAt;
 
   RiderModel({
     required this.id,
@@ -47,6 +49,8 @@ class RiderModel {
     required this.status,
     this.lastLat,
     this.lastLng,
+    this.dutyStartedAt,
+    this.statusChangedAt,
   });
 
   factory RiderModel.fromJson(Map<String, dynamic> json) {
@@ -56,9 +60,22 @@ class RiderModel {
       vehicleNumber: json['vehicle_number'],
       status: json['status'] ?? 'inactive',
       lastLat: json['last_lat'] != null ? double.tryParse(json['last_lat'].toString()) : null,
+      dutyStartedAt: DateTime.tryParse(json['duty_started_at']?.toString() ?? ''),
+      statusChangedAt: DateTime.tryParse(json['status_changed_at']?.toString() ?? ''),
       lastLng: json['last_lng'] != null ? double.tryParse(json['last_lng'].toString()) : null,
     );
   }
+
+  RiderModel withDutyStatus(Map<String, dynamic> data) => RiderModel(
+        id: id,
+        vehicleType: vehicleType,
+        vehicleNumber: vehicleNumber,
+        status: data['status'] as String,
+        lastLat: lastLat,
+        lastLng: lastLng,
+        dutyStartedAt: DateTime.tryParse(data['duty_started_at']?.toString() ?? ''),
+        statusChangedAt: DateTime.tryParse(data['status_changed_at']?.toString() ?? ''),
+      );
 
   bool get isActive => status == 'active';
 }

@@ -83,17 +83,8 @@ class AuthProvider extends ChangeNotifier {
 
   Future<void> _activateRider() async {
     try {
-      await api.updateStatus('active');
-      final current = rider;
-      if (current == null) return;
-      rider = RiderModel(
-        id: current.id,
-        vehicleType: current.vehicleType,
-        vehicleNumber: current.vehicleNumber,
-        status: 'active',
-        lastLat: current.lastLat,
-        lastLng: current.lastLng,
-      );
+      final duty = await api.updateStatus('active');
+      rider = rider?.withDutyStatus(duty);
       notifyListeners();
     } catch (_) {
       // The rider can retry using the duty switch.
@@ -135,6 +126,8 @@ class AuthProvider extends ChangeNotifier {
           status: rider!.status,
           lastLat: lat,
           lastLng: lng,
+          dutyStartedAt: rider!.dutyStartedAt,
+          statusChangedAt: rider!.statusChangedAt,
         );
         notifyListeners();
       }
@@ -148,15 +141,8 @@ class AuthProvider extends ChangeNotifier {
     await _activation;
     if (rider == null) return;
     final newStatus = rider!.isActive ? 'inactive' : 'active';
-    await api.updateStatus(newStatus);
-    rider = RiderModel(
-      id: rider!.id,
-      vehicleType: rider!.vehicleType,
-      vehicleNumber: rider!.vehicleNumber,
-      status: newStatus,
-      lastLat: rider!.lastLat,
-      lastLng: rider!.lastLng,
-    );
+    final duty = await api.updateStatus(newStatus);
+    rider = rider?.withDutyStatus(duty);
     notifyListeners();
   }
 }

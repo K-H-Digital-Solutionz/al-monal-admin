@@ -181,6 +181,7 @@
             <h5 class="mb-3">Status</h5>
             <select name="status" class="form-select" style="max-width:320px">
                 @foreach(\App\Models\Order::statuses() as $st)
+                    @continue($st === \App\Models\Order::STATUS_CANCELLED && $order->status !== $st)
                     <option value="{{ $st }}" @selected(old('status', $order->status) === $st)>{{ str_replace('_', ' ', $st) }}</option>
                 @endforeach
             </select>

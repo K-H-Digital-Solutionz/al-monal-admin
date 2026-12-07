@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use App\Support\CityDetector;
 
@@ -353,6 +354,13 @@ class OrderController extends Controller
                     return null;
                 }
 
+                $rider = isset($validated['rider_id'])
+                    ? Rider::with('user:id,name')->findOrFail($validated['rider_id'])
+                    : null;
+                if ($rider && !$rider->servesCity((int) $validated['city_id'])) {
+                    throw ValidationException::withMessages(['rider_id' => 'This rider is not approved for the destination city.']);
+                }
+
                 if (isset($validated['payment_slip'])) {
                     $slipPath = $validated['payment_slip']->store('payment_slips', 'public');
                     if (!$slipPath) {
@@ -360,9 +368,6 @@ class OrderController extends Controller
                     }
                 }
 
-                $rider = isset($validated['rider_id'])
-                    ? Rider::with('user:id,name')->findOrFail($validated['rider_id'])
-                    : null;
                 $order = Order::create([
                     'customer_name'       => $validated['customer_name'],
                     'customer_phone'      => $validated['customer_phone'],
@@ -434,8 +439,7 @@ class OrderController extends Controller
     public function show(Order $order)
     {
         $order->load(['rider.user', 'creator', 'items', 'city', 'statusHistories.changedBy']);
-        // All riders (active + inactive) — admin may assign any
-        $riders = Rider::with('user')
+        $riders = Rider::with('user')->servingCity($order->city_id)
             ->orderByRaw("CASE WHEN status = 'active' THEN 0 ELSE 1 END")
             ->orderBy('id')
             ->get();
@@ -471,7 +475,7 @@ class OrderController extends Controller
             'destination_lat'     => 'nullable|numeric',
             'destination_lng'     => 'nullable|numeric',
             'city_id'             => 'required|exists:cities,id',
-            'status'              => 'nullable|in:' . implode(',', Order::statuses()),
+            'status'              => ['nullable', Rule::in(Order::statuses()), Rule::notIn($order->status === Order::STATUS_CANCELLED ? [] : [Order::STATUS_CANCELLED])],
         ]);
 
         $currency = $validated['currency'] ?? 'SAR';
@@ -496,8 +500,14 @@ class OrderController extends Controller
 
         DB::transaction(function () use ($order, $validated, $currency, $shipping, $subtotal, $total, $lines) {
             $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if ((int) $order->city_id !== (int) $validated['city_id']
+                && $order->rider && !$order->rider->servesCity((int) $validated['city_id'])) {
+                throw ValidationException::withMessages(['city_id' => 'The assigned rider is not approved for this destination city.']);
+            }
+
             if ((float) $order->prepaid_amount > 0 && $order->payment_type === Order::PAYMENT_COD
-                && ($validated['payment_type'] !== $order->payment_type || $total <= (float) $order->prepaid_amount
+                && ($total < (float) $order->prepaid_amount
+                    || ($validated['payment_type'] === Order::PAYMENT_COD && $total === (float) $order->prepaid_amount)
                     || ($order->cod_collected && $total !== (float) $order->total))) {
                 throw \Illuminate\Validation\ValidationException::withMessages([
                     'payment_type' => 'This edit would change the recorded split payment.',
@@ -525,10 +535,20 @@ class OrderController extends Controller
 
             if ($validated['payment_type'] === Order::PAYMENT_CLEAR) {
                 $data['cod_collected'] = true;
+                if ($order->payment_type !== Order::PAYMENT_CLEAR) {
+                    $data['prepaid_amount'] = $total;
+                    $data['payment_marked_online_at'] = now();
+                    $data['cod_collected_at'] = now();
+                    $data['cod_settled'] = false;
+                    $data['cod_settled_at'] = null;
+                    $data['cod_settled_by'] = null;
+                }
             } elseif ($validated['payment_type'] === Order::PAYMENT_COD && $order->payment_type === Order::PAYMENT_CLEAR) {
                 // switched clear → cod
                 $data['cod_collected'] = false;
                 $data['cod_collected_at'] = null;
+                $data['prepaid_amount'] = 0;
+                $data['payment_marked_online_at'] = null;
             }
 
             if (!empty($validated['status']) && $validated['status'] !== $order->status) {
@@ -581,23 +601,30 @@ class OrderController extends Controller
             'rider_id' => 'required|exists:riders,id',
         ]);
 
-        if (in_array($order->status, [Order::STATUS_COMPLETED, Order::STATUS_CANCELLED], true)) {
-            return back()->with('error', 'Cannot assign a completed or cancelled order.');
-        }
-
         $rider = Rider::with('user')->findOrFail($data['rider_id']);
 
-        $order->update([
-            'assigned_rider_id' => $rider->id,
-            'status' => Order::STATUS_RIDER_ASSIGNED,
-        ]);
+        DB::transaction(function () use ($order, $rider) {
+            $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if (in_array($order->status, [Order::STATUS_COMPLETED, Order::STATUS_CANCELLED], true)) {
+                throw ValidationException::withMessages(['rider_id' => 'Cannot assign a completed or cancelled order.']);
+            }
+            if (!$rider->servesCity($order->city_id)) {
+                throw ValidationException::withMessages(['rider_id' => 'This rider is not approved for the destination city.']);
+            }
 
-        OrderStatusHistory::create([
-            'order_id'   => $order->id,
-            'status'     => Order::STATUS_RIDER_ASSIGNED,
-            'changed_by' => Auth::id(),
-            'notes'      => 'Assigned by admin to ' . (optional($rider->user)->name ?? ('Rider #' . $rider->id)),
-        ]);
+            $order->update([
+                'assigned_rider_id' => $rider->id,
+                'assigned_at' => now(),
+                'status' => Order::STATUS_RIDER_ASSIGNED,
+            ]);
+
+            OrderStatusHistory::create([
+                'order_id' => $order->id,
+                'status' => Order::STATUS_RIDER_ASSIGNED,
+                'changed_by' => Auth::id(),
+                'notes' => 'Assigned by admin to ' . ($rider->user?->name ?? ('Rider #' . $rider->id)),
+            ]);
+        });
 
         return back()->with('success', 'Order assigned to ' . (optional($rider->user)->name ?? 'rider') . '. Rider can still process it from the app.');
     }
@@ -610,6 +637,9 @@ class OrderController extends Controller
 
         $oldStatus = $order->status;
         $newStatus = $request->status;
+        if ($newStatus === Order::STATUS_CANCELLED) {
+            return $this->cancel($request, $order);
+        }
 
         $order->status = $newStatus;
 
@@ -697,36 +727,39 @@ class OrderController extends Controller
     public function cancel(Request $request, Order $order)
     {
         $data = $request->validate([
-            'reason' => 'required|string|min:3|max:500',
+            'reason_code' => ['required', Rule::in(array_keys(Order::CANCEL_REASONS))],
         ]);
 
-        if ($order->status === Order::STATUS_CANCELLED) {
-            return back()->with('error', 'Order is already cancelled.');
-        }
+        DB::transaction(function () use ($order, $data) {
+            $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if ($order->status === Order::STATUS_CANCELLED) {
+                throw ValidationException::withMessages(['reason_code' => 'Order is already cancelled.']);
+            }
 
-        $reason = trim($data['reason']);
-        $order->update([
-            'status' => Order::STATUS_CANCELLED,
-            'cancel_reason' => $reason,
-        ]);
+            $reason = Order::CANCEL_REASONS[$data['reason_code']];
+            $order->update([
+                'status' => Order::STATUS_CANCELLED,
+                'cancel_reason' => $reason,
+            ]);
 
-        OrderStatusHistory::create([
-            'order_id'   => $order->id,
-            'status'     => Order::STATUS_CANCELLED,
-            'changed_by' => Auth::id(),
-            'notes'      => 'Cancelled by admin: ' . $reason,
-        ]);
+            OrderStatusHistory::create([
+                'order_id'   => $order->id,
+                'status'     => Order::STATUS_CANCELLED,
+                'changed_by' => Auth::id(),
+                'notes'      => 'Cancelled by admin: ' . $reason,
+            ]);
 
-        if ($order->assigned_rider_id) {
-            \App\Models\RiderActivityLog::record(
-                (int) $order->assigned_rider_id,
-                'admin_cancel',
-                'Admin cancelled order #' . $order->id,
-                $reason,
-                $order->id,
-                Auth::id()
-            );
-        }
+            if ($order->assigned_rider_id) {
+                \App\Models\RiderActivityLog::record(
+                    (int) $order->assigned_rider_id,
+                    'admin_cancel',
+                    'Admin cancelled order #' . $order->id,
+                    $reason,
+                    $order->id,
+                    Auth::id()
+                );
+            }
+        });
 
         return back()->with('success', 'Order cancelled. It will no longer appear in rider available/active jobs.');
     }

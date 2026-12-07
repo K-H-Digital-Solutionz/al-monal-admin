@@ -86,7 +86,7 @@ class ApiService {
     await _post(Uri.parse('${AppConstants.baseUrl}/logout'), headers: _headers);
   }
 
-  Future<void> updateStatus(String status) async {
+  Future<Map<String, dynamic>> updateStatus(String status) async {
     final res = await _post(
       Uri.parse('${AppConstants.baseUrl}/rider/status'),
       headers: _headers,
@@ -96,6 +96,7 @@ class ApiService {
     if (res.statusCode != 200 || body['success'] != true) {
       throw Exception(body['message'] ?? 'Status update failed');
     }
+    return Map<String, dynamic>.from(body['data'] as Map);
   }
 
   Future<void> updateLocation(double lat, double lng) async {

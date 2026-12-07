@@ -20,6 +20,7 @@ class DashboardController extends Controller
             'total_orders'     => Order::whereBetween('created_at', [$from, $to])->count(),
             // Active = ALL open orders (not limited to 7 days)
             'active_orders'    => Order::active()->count(),
+            'awaiting_rider'   => Order::where('status', Order::STATUS_ORDER_CREATED)->count(),
             'cancelled_orders' => Order::where('status', Order::STATUS_CANCELLED)
                 ->whereBetween('created_at', [$from, $to])->count(),
             'completed_orders' => Order::where('status', Order::STATUS_COMPLETED)
@@ -28,6 +29,7 @@ class DashboardController extends Controller
             'active_riders'    => Rider::active()->count(),
             'inactive_riders'  => Rider::where('status', 'inactive')->count(),
             'date_from'        => $from->toDateString(),
+            'date_to'          => $to->toDateString(),
             'period_label'     => $from->format('d M') . ' – ' . $to->format('d M Y'),
         ];
 
@@ -36,7 +38,8 @@ class DashboardController extends Controller
             ->take(10)
             ->get();
 
-        $statusCounts = Order::selectRaw('status, count(*) as total')
+        $statusCounts = Order::whereBetween('created_at', [$from, $to])
+            ->selectRaw('status, count(*) as total')
             ->groupBy('status')
             ->pluck('total', 'status');
 

@@ -15,13 +15,17 @@
     </div>
     <div class="admin-heading-actions">
         @if($canExport)
-            <div class="dropdown">
-                <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+            <div class="dropdown admin-searchable-menu">
+                <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
                     <x-admin.icon name="download" class="me-1" /> Export
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end">
+                    <li class="admin-menu-search">
+                        <input type="search" class="form-control form-control-sm" placeholder="Search export options…" aria-label="Search export options" autocomplete="off">
+                    </li>
                     <li><a class="dropdown-item" href="{{ route('admin.orders.export', request()->except('page')) }}">Export filtered orders</a></li>
                     <li><a class="dropdown-item" href="{{ route('admin.orders.exportCustomers', request()->only('q')) }}">Export customers</a></li>
+                    <li class="admin-select-empty" role="status" hidden>No matching options</li>
                 </ul>
             </div>
         @endif

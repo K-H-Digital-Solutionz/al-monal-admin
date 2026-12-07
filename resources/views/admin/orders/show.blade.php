@@ -21,6 +21,11 @@
     </div>
 </div>
 
+@if($errors->any())
+<div class="alert alert-danger" role="alert">
+    <ul class="mb-0">@foreach($errors->all() as $message)<li>{{ $message }}</li>@endforeach</ul>
+</div>
+@endif
 @if(session('success'))
 <div class="alert alert-success">{{ session('success') }}</div>
 @endif
@@ -28,6 +33,12 @@
 <div class="alert alert-danger">{{ session('error') }}</div>
 @endif
 
+@if($order->status === \App\Models\Order::STATUS_CANCELLED)
+    <section class="alert alert-danger" aria-labelledby="cancellationHeading">
+        <h2 class="h6 fs-6 mb-1" id="cancellationHeading"><x-admin.icon name="x-circle" /> Order cancelled</h2>
+        <p class="mb-0">{{ $order->cancel_reason ?: 'No cancellation reason was recorded.' }}</p>
+    </section>
+@endif
 
 @php
     $riderEdits = $order->statusHistories->filter(fn ($h) => str_contains($h->notes ?? '', 'RIDER EDITED'));
@@ -180,7 +191,7 @@
             <div class="card-body">
                 <h5 class="mb-3">Payment</h5>
                 @if(($order->payment_type ?? 'cod') === 'clear')
-                    <span class="badge bg-success fs-6 mb-2">CLEAR — Paid</span>
+                    <span class="badge bg-success fs-6 mb-2">Paid online</span>
                     <p class="text-muted small mb-0">Customer already paid. No collection needed.</p>
                 @else
                     <span class="badge bg-warning text-dark fs-6 mb-2">{{ $order->prepaid_amount > 0 ? 'Split payment' : 'COD' }}</span>
@@ -202,7 +213,7 @@
 
                 @if(!empty($order->payment_slip_path))
                     <hr>
-                    <h6 class="mb-2">Payment slip (rider upload)</h6>
+                    <h6 class="mb-2">Payment proof</h6>
                     @if($order->payment_marked_online_at)
                         <div class="small text-muted mb-2">Uploaded: {{ $order->payment_marked_online_at->format('d M Y, H:i') }}</div>
                     @endif
@@ -260,7 +271,7 @@
         <form method="POST" action="{{ route('admin.orders.assign', $order) }}" class="row g-2 align-items-end">
             @csrf
             <div class="col-md-8">
-                <label class="form-label">Rider (all riders)</label>
+                <label class="form-label">Rider approved for destination city</label>
                 <select name="rider_id" class="form-select" required>
                     <option value="">Select rider…</option>
                     @foreach(($riders ?? []) as $r)
@@ -275,6 +286,7 @@
                         </option>
                     @endforeach
                 </select>
+                @if($riders->isEmpty())<div class="form-text">No riders are approved for this destination city.</div>@endif
             </div>
             <div class="col-md-4">
                 <button class="btn btn-dark w-100">Assign</button>
@@ -293,8 +305,13 @@
         <form method="POST" action="{{ route('admin.orders.cancel', $order) }}" class="row g-2" onsubmit="return confirm('Cancel this order?');">
             @csrf
             <div class="col-md-9">
-                <input type="text" name="reason" class="form-control" required minlength="3" maxlength="500"
-                       placeholder="Cancel reason (required) e.g. Customer requested cancellation">
+                <label for="cancelReason" class="visually-hidden">Cancellation reason</label>
+                <select id="cancelReason" name="reason_code" class="form-select" required>
+                    <option value="">Select cancellation reason</option>
+                    @foreach(\App\Models\Order::CANCEL_REASONS as $code => $label)
+                        <option value="{{ $code }}" @selected(old('reason_code') === $code)>{{ $label }}</option>
+                    @endforeach
+                </select>
             </div>
             <div class="col-md-3">
                 <button class="btn btn-outline-danger w-100">Cancel order</button>
@@ -305,8 +322,6 @@
         @endif
     </div>
 </div>
-@else
-<div class="alert alert-secondary">Cancelled: {{ $order->cancel_reason ?? '—' }}</div>
 @endif
 
 @endsection

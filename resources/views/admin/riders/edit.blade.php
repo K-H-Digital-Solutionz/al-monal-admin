@@ -30,7 +30,7 @@
                 <div class="text-muted small">Duty / status times</div>
                 <div>Status: <span class="badge {{ $rider->status === 'active' ? 'bg-success' : 'bg-secondary' }}">{{ $rider->status }}</span></div>
                 <div class="small">Duty started: <strong>{{ optional($rider->duty_started_at)->format('d M Y, h:i A') ?? '—' }}</strong></div>
-                <div class="small">Status changed: {{ optional($rider->status_changed_at)->format('d M Y, h:i A') ?? '—' }}</div>
+                <div class="small">{{ $rider->isActive() ? 'On duty since' : 'Off duty since' }}: {{ optional($rider->status_changed_at)->format('d M Y, h:i A') ?? '—' }}</div>
                 <div class="small">Last active: {{ optional($rider->last_active_at)->format('d M Y, h:i A') ?? '—' }}</div>
             </div>
         </div>

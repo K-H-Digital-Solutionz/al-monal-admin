@@ -41,6 +41,10 @@ class RiderProfileButton extends StatelessWidget {
         final rider = auth.rider;
         if (user == null) return const SizedBox.shrink();
 
+        final onDuty = rider?.isActive == true;
+        final dutyTime = (onDuty ? rider?.dutyStartedAt : rider?.statusChangedAt)?.toLocal();
+        final localizations = MaterialLocalizations.of(context);
+
         return SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
@@ -58,7 +62,7 @@ class RiderProfileButton extends StatelessWidget {
                           Text(user.name,
                               style: Theme.of(context).textTheme.titleLarge),
                           Text(
-                              'Rider profile · ${rider?.isActive == true ? "Active" : "Offline"}'),
+                              'Rider profile · ${onDuty ? "On duty" : "Off duty"}'),
                         ],
                       ),
                     ),
@@ -71,6 +75,12 @@ class RiderProfileButton extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 const Divider(height: 1),
+                if (dutyTime != null)
+                  _profileField(
+                    Icons.schedule,
+                    onDuty ? 'On duty since' : 'Off duty since',
+                    '${localizations.formatMediumDate(dutyTime)} · ${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(dutyTime))}',
+                  ),
                 _profileField(Icons.email_outlined, 'Email', user.email),
                 _profileField(Icons.phone_outlined, 'Phone', user.phone),
                 _profileField(

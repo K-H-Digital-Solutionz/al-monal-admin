@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../data/models/order_model.dart';
+import 'order_detail_screen.dart';
 import '../../auth/application/auth_provider.dart';
 
 class HistoryScreen extends StatefulWidget {
@@ -18,40 +22,62 @@ class _HistoryScreenState extends State<HistoryScreen> with SingleTickerProvider
   Map<String, dynamic>? _summary;
   List<dynamic> _byMonth = [];
   List<dynamic> _byDay = [];
+  List<OrderModel> _orders = [];
+  Timer? _refreshTimer;
+  bool _fetching = false;
 
   @override
   void initState() {
     super.initState();
-    _tab = TabController(length: 2, vsync: this);
+    _tab = TabController(length: 3, vsync: this);
     _load();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        unawaited(_load(background: true));
+      }
+    });
   }
 
   @override
   void dispose() {
+    _refreshTimer?.cancel();
     _tab.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({bool background = false}) async {
+    if (_fetching) return;
+    _fetching = true;
+    if (!background) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
-      final data = await context.read<AuthProvider>().api.getRiderHistory();
+      final api = context.read<AuthProvider>().api;
+      final (data, orders) = await (
+        api.getRiderHistory(),
+        api.getOrders(status: 'done'),
+      ).wait;
       if (!mounted) return;
       setState(() {
         _summary = Map<String, dynamic>.from(data['summary'] as Map? ?? {});
         _byMonth = List.from(data['by_month'] as List? ?? []);
         _byDay = List.from(data['by_day'] as List? ?? []);
+        _orders = orders;
+        _error = null;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || background) return;
       setState(() {
         _error = e.toString().replaceFirst('Exception: ', '');
         _loading = false;
       });
+    } finally {
+      _fetching = false;
     }
   }
 
@@ -135,12 +161,50 @@ class _HistoryScreenState extends State<HistoryScreen> with SingleTickerProvider
                 Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
                 const SizedBox(height: 4),
                 Text('$delivered delivered · $cashOrders COD', style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
+                if (clearLine != null)
+                  Text(clearLine, style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
               ],
             ),
           ),
           Text(cash, style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.green, fontSize: 14)),
         ],
       ),
+    );
+  }
+
+  Widget _orderHistory() {
+    return ListView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
+      itemCount: _orders.isEmpty ? 1 : _orders.length,
+      itemBuilder: (context, index) {
+        if (_orders.isEmpty) {
+          return const ListTile(title: Text('No completed or cancelled orders'));
+        }
+        final order = _orders[index];
+        final cancelled = order.status == 'CANCELLED';
+        final payment = order.isClear
+            ? 'Paid online'
+            : order.codCollected
+                ? 'Cash collected'
+                : order.prepaidAmount > 0
+                    ? 'Split payment'
+                    : 'COD pending';
+        return ListTile(
+          title: Text('#${order.id} · ${order.customerName}'),
+          subtitle: Text([
+            cancelled ? 'Cancelled' : 'Completed',
+            payment,
+            if (cancelled && order.cancelReason?.isNotEmpty == true) order.cancelReason!,
+          ].join(' · ')),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () async {
+            await Navigator.push<void>(context, MaterialPageRoute(builder: (_) =>
+              OrderDetailScreen(orderId: order.id, preview: order),
+            ));
+            if (mounted) await _load();
+          },
+        );
+      },
     );
   }
 
@@ -161,6 +225,7 @@ class _HistoryScreenState extends State<HistoryScreen> with SingleTickerProvider
           tabs: const [
             Tab(text: 'By Month'),
             Tab(text: 'By Day'),
+            Tab(text: 'Orders'),
           ],
         ),
       ),
@@ -252,6 +317,7 @@ class _HistoryScreenState extends State<HistoryScreen> with SingleTickerProvider
                                       );
                                     }).toList(),
                             ),
+                            _orderHistory(),
                           ],
                         ),
                       ),

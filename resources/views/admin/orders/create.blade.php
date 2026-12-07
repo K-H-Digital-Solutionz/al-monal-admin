@@ -206,17 +206,14 @@
                 <label for="assignedRider" class="form-label">Assign Rider <span class="text-muted">(optional)</span></label>
                 <select name="rider_id" id="assignedRider" class="form-select">
                     <option value="">Leave available for riders to accept</option>
-                    <optgroup id="matchingRiders" label="Serves selected city" hidden></optgroup>
-                    <optgroup id="otherRiders" label="Other riders">
                         @foreach($riders as $rider)
                             <option value="{{ $rider->id }}" data-cities="{{ implode(',', $rider->cities->modelKeys()) }}"
                                     @selected((string) old('rider_id') === (string) $rider->id)>
                                 {{ $rider->user?->name ?? 'Rider #' . $rider->id }} ({{ ucfirst($rider->status) }})
                             </option>
                         @endforeach
-                    </optgroup>
                 </select>
-                <div class="form-text">Riders who serve the destination city appear first.</div>
+                <div class="form-text">Only riders approved for the selected city are listed.</div>
             </div>
 
             <div class="mb-3 position-relative">
@@ -401,24 +398,20 @@ document.getElementById('orderForm')?.addEventListener('submit', function (e) {
     recalc();
 
     const destinationCity = document.querySelector('[name="city_id"]');
-    const matchingRiders = document.getElementById('matchingRiders');
-    const otherRiders = document.getElementById('otherRiders');
-    const riderOptions = Array.from(document.querySelectorAll('#assignedRider option[data-cities]'));
+    const riderPicker = document.getElementById('assignedRider');
+    const riderOptions = Array.from(riderPicker.options).slice(1);
 
-    function groupRiders() {
-        const picker = document.getElementById('assignedRider');
-        const selectedRider = picker.value;
-        riderOptions.forEach(option => {
-            const servesCity = destinationCity.value && option.dataset.cities.split(',').includes(destinationCity.value);
-            (servesCity ? matchingRiders : otherRiders).appendChild(option);
-        });
-        matchingRiders.hidden = matchingRiders.children.length === 0;
-        otherRiders.hidden = otherRiders.children.length === 0;
-        picker.value = selectedRider;
+    function filterRiders() {
+        const selectedRider = riderPicker.value;
+        riderPicker.replaceChildren(riderPicker.options[0], ...riderOptions.filter(option =>
+            option.dataset.cities.split(',').includes(destinationCity.value)
+        ));
+        riderPicker.value = Array.from(riderPicker.options).some(option => option.value === selectedRider)
+            ? selectedRider : '';
     }
 
-    destinationCity.addEventListener('change', groupRiders);
-    groupRiders();
+    destinationCity.addEventListener('change', filterRiders);
+    filterRiders();
 
 })();
 </script>

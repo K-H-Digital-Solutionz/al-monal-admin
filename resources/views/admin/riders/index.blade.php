@@ -73,7 +73,7 @@
                                     <div>Started: <strong>{{ $rider->duty_started_at->format('d M, h:i A') }}</strong></div>
                                     <div class="text-muted">{{ $rider->duty_started_at->diffForHumans() }}</div>
                                 @elseif($rider->status_changed_at)
-                                    <div class="text-muted">Last change: {{ $rider->status_changed_at->format('d M, h:i A') }}</div>
+                                    <div class="text-muted">Off duty since: {{ $rider->status_changed_at->format('d M, h:i A') }}</div>
                                 @else
                                     <span class="text-muted">—</span>
                                 @endif

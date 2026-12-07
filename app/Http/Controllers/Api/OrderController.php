@@ -14,14 +14,6 @@ use Illuminate\Validation\ValidationException;
 
 class OrderController extends Controller
 {
-    private const CANCEL_REASONS = [
-        'unreachable' => 'Customer not reachable / no response',
-        'incorrect_address' => 'Incorrect address or location',
-        'refused' => 'Customer refused the order',
-        'duplicate' => 'Duplicate order',
-        'other' => 'Other',
-    ];
-
     /**
      * Available jobs (unassigned) — sorted by distance if rider has location
      * GET /api/orders/available
@@ -41,18 +33,19 @@ class OrderController extends Controller
             $rider->update(['last_lat' => $lat, 'last_lng' => $lng]);
         }
 
+        $cityIds = $rider->cities()->pluck('cities.id')->all();
         $orders = Order::where('status', Order::STATUS_ORDER_CREATED)
+            ->whereIn('city_id', $cityIds)
             ->whereNull('assigned_rider_id')
             ->withSum('items', 'quantity')
             ->latest()
             ->get();
 
-        $cityIds = $rider->cities()->pluck('cities.id')->all();
-        $data = $orders->map(function ($order) use ($lat, $lng, $cityIds) {
+        $data = $orders->map(function ($order) use ($lat, $lng) {
             $formatted = $this->formatOrder($order);
             $toDest = $this->distanceKm($lat, $lng, $order->destination_lat, $order->destination_lng);
             $toPick = $this->distanceKm($lat, $lng, $order->pickup_lat, $order->pickup_lng);
-            $formatted['city_priority'] = in_array($order->city_id, $cityIds);
+            $formatted['city_priority'] = true;
             $formatted['distance_km'] = $toDest;
             $formatted['distance_to_destination_km'] = $toDest;
             $formatted['distance_to_pickup_km'] = $toPick;
@@ -60,10 +53,7 @@ class OrderController extends Controller
             return $formatted;
         });
 
-        $data = $data->sortBy([
-            ['city_priority', 'desc'],
-            fn ($left, $right) => ($left['distance_km'] ?? INF) <=> ($right['distance_km'] ?? INF),
-        ])->values();
+        $data = $data->sortBy(fn ($order) => $order['distance_km'] ?? INF)->values();
 
         return response()->json([
             'success' => true,
@@ -97,6 +87,10 @@ class OrderController extends Controller
 
                 if ($order->status !== Order::STATUS_ORDER_CREATED || $order->assigned_rider_id) {
                     abort(409, 'This order is no longer available.');
+                }
+
+                if (!$rider->servesCity($order->city_id)) {
+                    abort(422, 'You are not approved to serve this destination city.');
                 }
 
                 $order->update([
@@ -214,8 +208,9 @@ class OrderController extends Controller
         $order = Order::where('id', $id)
             ->where(function ($q) use ($rider) {
                 $q->where('assigned_rider_id', $rider->id)
-                    ->orWhere(function ($q2) {
-                        $q2->where('status', Order::STATUS_ORDER_CREATED)
+                    ->orWhere(function ($q2) use ($rider) {
+                        $q2->whereIn('city_id', $rider->cities()->select('cities.id'))
+                            ->where('status', Order::STATUS_ORDER_CREATED)
                             ->whereNull('assigned_rider_id');
                     });
             })
@@ -245,7 +240,7 @@ class OrderController extends Controller
         $data['distance_to_pickup_km'] = $toPick;
         $data['distance_type'] = 'straight';
         $data['rider_location'] = ($lat !== null && $lng !== null) ? ['lat' => $lat, 'lng' => $lng] : null;
-        $data['cancel_reasons'] = self::CANCEL_REASONS;
+        $data['cancel_reasons'] = Order::CANCEL_REASONS;
         $data['can_accept'] = $order->status === Order::STATUS_ORDER_CREATED && !$order->assigned_rider_id;
 
         return response()->json(['success' => true, 'data' => $data]);
@@ -601,8 +596,13 @@ class OrderController extends Controller
                     $update['payment_type'] = Order::PAYMENT_CLEAR;
                     $update['cod_collected'] = true;
                     $update['cod_collected_at'] = now();
-                    $update['cod_settled'] = true;
-                    $update['cod_settled_at'] = now();
+                    if (!$path) {
+                        throw ValidationException::withMessages(['slip' => 'The payment slip could not be saved.']);
+                    }
+                    $update['prepaid_amount'] = $total;
+                    $update['cod_settled'] = false;
+                    $update['cod_settled_at'] = null;
+                    $update['cod_settled_by'] = null;
                     $update['payment_slip_path'] = $path;
                     $update['payment_marked_online_at'] = now();
                     $extraNote = "\nEXTRA +" . $currency . ' ' . number_format($extra, 2) . ' → online + slip';
@@ -657,13 +657,12 @@ class OrderController extends Controller
             }
 
             $data = $request->validate([
-                'reason_code' => ['required_without:reason', 'nullable', Rule::in(array_keys(self::CANCEL_REASONS))],
-                'notes' => 'required_if:reason_code,other|nullable|string|max:440',
-                'reason' => 'required_without:reason_code|nullable|string|min:3|max:500',
+                'reason_code' => ['required', Rule::in(array_keys(Order::CANCEL_REASONS))],
+                'notes' => 'nullable|string|max:440',
             ]);
-            $code = $data['reason_code'] ?? null;
+            $code = $data['reason_code'];
             $notes = $data['notes'] ?? '';
-            $reason = $code ? self::CANCEL_REASONS[$code] . ($notes !== '' ? ': ' . $notes : '') : $data['reason'];
+            $reason = Order::CANCEL_REASONS[$code] . ($notes !== '' ? ': ' . $notes : '');
 
             $order->update([
                 'status' => Order::STATUS_CANCELLED,
@@ -739,8 +738,9 @@ class OrderController extends Controller
                 'prepaid_amount' => $amount,
                 'cod_collected' => $fullyPaid,
                 'cod_collected_at' => $fullyPaid ? now() : null,
-                'cod_settled' => $fullyPaid,
-                'cod_settled_at' => $fullyPaid ? now() : null,
+                'cod_settled' => false,
+                'cod_settled_at' => null,
+                'cod_settled_by' => null,
                 'payment_slip_path' => $path,
                 'payment_marked_online_at' => now(),
             ]);
@@ -978,6 +978,7 @@ class OrderController extends Controller
             'destination_lng'     => $order->destination_lng,
             'status'              => $order->status,
             'status_label'        => str_replace('_', ' ', $order->status),
+            'cancel_reason'       => $order->cancel_reason,
             'assigned_at'         => ($order->assigned_at ? $order->assigned_at->toIso8601String() : null),
             'picked_up_at'        => ($order->picked_up_at ? $order->picked_up_at->toIso8601String() : null),
             'delivered_at'        => ($order->delivered_at ? $order->delivered_at->toIso8601String() : null),

@@ -98,7 +98,7 @@ class RiderController extends Controller
             'city_ids.*'     => 'integer|distinct|exists:cities,id',
         ]);
 
-        DB::transaction(function () use ($validated) {
+        DB::transaction(function () use ($validated, $request) {
             $user = User::create([
                 'name'     => $validated['name'],
                 'email'    => $validated['email'],
@@ -114,6 +114,7 @@ class RiderController extends Controller
                 'status'         => $validated['status'],
             ]);
 
+            $rider->changeDutyStatus($validated['status'], $request->user()->id);
             $rider->cities()->sync($validated['city_ids'] ?? []);
         });
 
@@ -158,8 +159,8 @@ class RiderController extends Controller
             $rider->update([
                 'vehicle_type'   => $validated['vehicle_type'] ?? null,
                 'vehicle_number' => $validated['vehicle_number'] ?? null,
-                'status'         => $validated['status'],
             ]);
+            $rider->changeDutyStatus($validated['status'], $request->user()->id);
 
             if ($request->boolean('service_cities_present') || isset($validated['city_ids'])) {
                 $rider->cities()->sync($validated['city_ids'] ?? []);
@@ -173,7 +174,7 @@ class RiderController extends Controller
     public function toggleStatus(Rider $rider)
     {
         $newStatus = $rider->status === 'active' ? 'inactive' : 'active';
-        $rider->update(['status' => $newStatus]);
+        $rider->changeDutyStatus($newStatus, request()->user()->id);
 
         return back()->with('success', "Rider status changed to {$newStatus}.");
     }
@@ -463,10 +464,10 @@ class RiderController extends Controller
         });
 
         $recentQ = Order::where('assigned_rider_id', $rider->id)
-            ->where('status', Order::STATUS_COMPLETED)
+            ->whereIn('status', [Order::STATUS_COMPLETED, Order::STATUS_CANCELLED])
             ->with('items');
         $applyOrderFilters($recentQ);
-        $recentOrders = $recentQ->orderByDesc(\DB::raw('COALESCE(completed_at, updated_at)'))->limit(50)->get();
+        $recentOrders = $recentQ->orderByDesc(\DB::raw('COALESCE(completed_at, updated_at)'))->paginate(50, ['*'], 'orders_page')->withQueryString();
 
         $settlements = CashSettlement::where('rider_id', $rider->id)->with('collector')->latest()->limit(50)->get();
 

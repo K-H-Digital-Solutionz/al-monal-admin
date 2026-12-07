@@ -96,7 +96,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
-    unawaited(_loadAll(includeCompleted: false));
+    unawaited(_loadAll(includeCompleted: _selectedTab == 3));
   }
 
   Future<void> _loadAll({bool includeCompleted = true}) {
@@ -212,17 +212,15 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   Future<void> _openOrder(OrderModel order) async {
     if (_openingOrder) return;
     _openingOrder = true;
-    var changed = false;
     try {
       await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => OrderDetailScreen(
         orderId: order.id,
         preview: order,
-        onChanged: () => changed = true,
       )));
     } finally {
       _openingOrder = false;
     }
-    if (mounted && changed) await _loadAll();
+    if (mounted) await _loadAll();
   }
 
   String _formatDateTitle(String ymd) {
@@ -530,10 +528,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                                 Expanded(
                                   child: Text(
                                     o.status == 'CANCELLED'
-                                        ? '${o.customerName} · Cancelled${o.cancelReason == null ? "" : " · ${o.cancelReason}"}'
+                                        ? '${o.customerName} · Cancelled · ${_paymentSummary(o)}${o.cancelReason == null ? "" : " · ${o.cancelReason}"}'
                                         : o.prepaidAmount > 0 && o.isCod
                                             ? '${o.customerName} · Online ${o.money(o.prepaidAmount)} · Cash ${o.money(o.codDue)}'
-                                            : o.customerName,
+                                            : '${o.customerName} · ${_paymentSummary(o)}',
                                     style: const TextStyle(fontSize: 13),
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -605,13 +603,13 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               child: FilterChip(
                 label: Text(
                   onDuty ? 'Online' : 'Offline',
-                  style: TextStyle(fontSize: 11, color: auth.rider!.isActive ? Colors.white : AppColors.textMuted),
+                  style: TextStyle(fontSize: 11, color: auth.rider!.isActive ? AppColors.navy : Colors.white),
                 ),
                 selected: auth.rider!.isActive,
                 onSelected: _changingDuty ? null : (_) => _toggleDuty(),
-                selectedColor: AppColors.green,
+                selectedColor: const Color(0xFFAFE8C7),
                 backgroundColor: Colors.white24,
-                checkmarkColor: Colors.white,
+                checkmarkColor: AppColors.navy,
                 side: BorderSide.none,
                 visualDensity: VisualDensity.compact,
               ),
@@ -678,38 +676,86 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
-          Container(
+          DecoratedBox(
             decoration: BoxDecoration(
-              color: AppColors.navy,
-              borderRadius: BorderRadius.circular(18),
+              gradient: const LinearGradient(
+                colors: [Color(0xFF102D29), Color(0xFF216659)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(24),
             ),
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Stack(
               children: [
-                Text(
-                  name == null || name.isEmpty ? 'Welcome' : 'Welcome, $name',
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
+                const Positioned(
+                  right: 12,
+                  bottom: 12,
+                  child: ExcludeSemantics(
+                    child: Icon(Icons.route_outlined, size: 104, color: Color(0x21FFFFFF)),
                   ),
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  onDuty ? 'You’re online and can accept jobs.' : 'You’re offline. Go online when you’re ready to accept jobs.',
-                  style: const TextStyle(color: Colors.white70),
-                ),
-                if (!onDuty) ...[
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: _changingDuty ? null : _toggleDuty,
-                    child: const Text('Go online'),
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: const Color(0x22FFFFFF),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.circle, size: 8,
+                                  color: onDuty ? const Color(0xFF96E7BB) : const Color(0xFFF6D986)),
+                              const SizedBox(width: 6),
+                              Text(onDuty ? 'On duty' : 'Off duty',
+                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        name == null || name.isEmpty ? 'Welcome' : 'Welcome, $name',
+                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        onDuty ? 'You can accept jobs in your approved cities.' : 'Go online when you’re ready to accept jobs.',
+                        style: const TextStyle(color: Color(0xFFDBECE8)),
+                      ),
+                      const SizedBox(height: 18),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFF6D986),
+                          foregroundColor: const Color(0xFF162F29),
+                        ),
+                        onPressed: onDuty
+                            ? () => _tab.animateTo(_active.isNotEmpty ? 2 : 1)
+                            : _changingDuty ? null : _toggleDuty,
+                        icon: Icon(onDuty ? Icons.arrow_forward_rounded : Icons.power_settings_new),
+                        label: Text(onDuty
+                            ? (_active.isNotEmpty ? 'Open my jobs' : 'Find jobs')
+                            : 'Go online'),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('Jobs', style: Theme.of(context).textTheme.titleLarge),
+          ),
           _shiftLink(
             tab: 2,
             dataIndex: 1,
@@ -766,16 +812,35 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       ),
       color: AppColors.card,
       child: ListTile(
-        leading: Icon(icon, color: AppColors.primary),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+        leading: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: AppColors.greenBg,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(icon, color: AppColors.primary),
+        ),
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
         subtitle: Text(subtitle),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              loaded ? count.toString() : '—',
-              style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.primary),
+            Container(
+              constraints: const BoxConstraints(minWidth: 32),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.bg,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                loaded ? count.toString() : '—',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.primary),
+              ),
             ),
+            const SizedBox(width: 4),
             const Icon(Icons.chevron_right_rounded),
           ],
         ),

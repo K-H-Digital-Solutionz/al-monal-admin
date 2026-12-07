@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
@@ -24,11 +26,28 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   bool _loading = true;
   bool _actionLoading = false;
   String? _error;
+  Timer? _refreshTimer;
+  bool _refreshing = false;
+  int _loadVersion = 0;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!mounted || _loading || _actionLoading || _refreshing ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      unawaited(_load(background: true));
+    });
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
   }
 
   void _showMsg(String msg, {bool error = false}) {
@@ -45,32 +64,34 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     );
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({bool background = false}) async {
+    final version = ++_loadVersion;
+    if (background) {
+      _refreshing = true;
+    } else {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
-      final auth = context.read<AuthProvider>();
-      final order = await auth.api.getOrder(widget.orderId);
-
-      if (!mounted) return;
+      final order = await context.read<AuthProvider>().api.getOrder(widget.orderId);
+      if (!mounted || version != _loadVersion || (background && _actionLoading)) return;
       setState(() {
         _order = order;
+        _error = null;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || version != _loadVersion || background) return;
       setState(() {
         _error = e.toString().replaceFirst('Exception: ', '');
         _loading = false;
       });
+    } finally {
+      if (background) _refreshing = false;
     }
   }
-
-
-
-
 
   Future<void> _doAction(String action) async {
     final o = _order;
@@ -126,10 +147,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                   controller: notes,
                   maxLines: 3,
                   maxLength: 440,
-                  decoration: InputDecoration(
-                    labelText: code == 'other' ? 'Notes (required)' : 'Notes (optional)',
-                  ),
-                  onChanged: (_) => update(() {}),
+                  decoration: const InputDecoration(labelText: 'Notes (optional)'),
                 ),
               ],
             ),
@@ -137,7 +155,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Keep order')),
             TextButton(
-              onPressed: code == null || (code == 'other' && notes.text.trim().isEmpty)
+              onPressed: code == null
                   ? null
                   : () => Navigator.pop(dialogContext, (code: code!, notes: notes.text.trim())),
               child: const Text('Cancel order'),
@@ -169,10 +187,37 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     if (order == null || _actionLoading) return;
     var amountText = order.prepaidAmount > 0 ? order.prepaidAmount.toStringAsFixed(2) : '';
     XFile? slip;
+    var pickingSlip = false;
+    String? slipError;
     final amount = await showDialog<double>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, update) {
+          Future<void> pickSlip(ImageSource source) async {
+            update(() {
+              pickingSlip = true;
+              slipError = null;
+            });
+            try {
+              final file = await ImagePicker().pickImage(
+                source: source,
+                imageQuality: 75,
+                maxWidth: 1600,
+              );
+              if (context.mounted && file != null) update(() => slip = file);
+            } catch (_) {
+              if (context.mounted) {
+                update(() {
+                  slipError = source == ImageSource.camera
+                      ? 'Could not open the camera.'
+                      : 'Could not open the image picker.';
+                });
+              }
+            } finally {
+              if (context.mounted) update(() => pickingSlip = false);
+            }
+          }
+
           final amount = split ? double.tryParse(amountText) : order.total;
           final valid = amount != null && amount.isFinite && amount > 0 &&
               amount >= order.prepaidAmount &&
@@ -205,18 +250,18 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                     const SizedBox(height: 8),
                     OutlinedButton.icon(
                       icon: const Icon(Icons.attach_file),
-                      label: Text(slip?.name ?? 'Attach slip (optional)', overflow: TextOverflow.ellipsis),
-                      onPressed: () async {
-                        try {
-                          final file = await ImagePicker().pickImage(
-                            source: ImageSource.gallery, imageQuality: 75, maxWidth: 1600,
-                          );
-                          if (context.mounted && file != null) update(() => slip = file);
-                        } catch (_) {
-                          if (mounted) _showMsg('Could not open the image picker.', error: true);
-                        }
-                      },
+                      label: const Text('Attach slip (optional)'),
+                      onPressed: pickingSlip ? null : () => pickSlip(ImageSource.gallery),
                     ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.photo_camera_outlined),
+                      label: const Text('Take Photo'),
+                      onPressed: pickingSlip ? null : () => pickSlip(ImageSource.camera),
+                    ),
+                    if (slip != null)
+                      Text('Attached: ${slip!.name}', overflow: TextOverflow.ellipsis),
+                    if (slipError != null)
+                      Text(slipError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
                   ],
                 ),
               ),
@@ -224,7 +269,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             actions: [
               TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
               FilledButton(
-                onPressed: valid ? () => Navigator.pop(dialogContext, amount) : null,
+                onPressed: valid && !pickingSlip ? () => Navigator.pop(dialogContext, amount) : null,
                 child: const Text('Save payment'),
               ),
             ],

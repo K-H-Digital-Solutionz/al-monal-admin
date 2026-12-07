@@ -86,5 +86,6 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 @stack('scripts')
+<script src="{{ asset('js/admin-select.js') }}?v={{ filemtime(public_path('js/admin-select.js')) }}" defer></script>
 </body>
 </html>
