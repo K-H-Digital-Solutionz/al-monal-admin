@@ -1,5 +1,5 @@
 <fieldset class="mb-3">
-    <legend class="form-label fw-semibold">Service Cities</legend>
+    <legend class="form-label fw-semibold float-none">Service Cities</legend>
     <input type="hidden" name="service_cities_present" value="1">
     @php
         $selectedCities = old('service_cities_present')
