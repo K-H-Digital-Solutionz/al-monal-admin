@@ -117,6 +117,37 @@ class RiderOrderWorkflowTest extends TestCase
             ->assertJsonPath('data.cancel_reason', Order::CANCEL_REASONS['did_not_order']);
     }
 
+    public function test_history_counts_paid_deliveries_after_settlement_without_increasing_pending_cash(): void
+    {
+        $finished = [
+            'status' => Order::STATUS_COMPLETED,
+            'completed_at' => now(),
+            'cod_collected' => true,
+        ];
+        $this->order($this->city, $this->rider)->update($finished);
+        $this->order($this->city, $this->rider)->update($finished + ['prepaid_amount' => 50]);
+        $this->order($this->city, $this->rider)->update($finished + [
+            'payment_type' => Order::PAYMENT_CLEAR,
+            'cod_settled' => true,
+        ]);
+
+        $this->actingAs($this->admin, 'web')
+            ->get(route('admin.riders.history', $this->rider))
+            ->assertOk()->assertViewHas('summary', fn ($summary) =>
+                $summary['total_completed'] === 3 && $summary['total_clear'] === 1
+            );
+
+        $this->actingAs($this->riderUser, 'sanctum')
+            ->getJson('/api/rider/history')
+            ->assertOk()
+            ->assertJsonPath('data.summary.total_completed', 3)
+            ->assertJsonPath('data.summary.total_clear', 1)
+            ->assertJsonPath('data.summary.total_cod_orders', 2)
+            ->assertJsonPath('data.summary.total_cash', 150)
+            ->assertJsonPath('data.by_month.0.clear_orders', 1)
+            ->assertJsonPath('data.by_day.0.clear_orders', 1);
+    }
+
     public function test_duty_timestamps_follow_actual_status_transitions(): void
     {
         $this->actingAs($this->riderUser, 'sanctum');
