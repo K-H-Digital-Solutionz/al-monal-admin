@@ -48,6 +48,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
         Route::get('/riders/export', [RiderController::class, 'export'])->name('riders.export');
     });
     Route::middleware('permission:orders.view,orders.manage')->group(function () {
+        Route::get('/online-payments', [OrderController::class, 'onlinePayments'])->name('payments.online');
         Route::get('/orders/daily-history', [OrderController::class, 'dailyHistory'])->name('orders.dailyHistory');
         Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
         Route::get('/orders/{order}', [OrderController::class, 'show'])->name('orders.show');

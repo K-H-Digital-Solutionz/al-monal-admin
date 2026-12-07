@@ -117,6 +117,104 @@ class RiderOrderWorkflowTest extends TestCase
             ->assertJsonPath('data.cancel_reason', Order::CANCEL_REASONS['did_not_order']);
     }
 
+    public function test_admin_sees_each_rider_completion_and_cash_settlement(): void
+    {
+        Storage::fake('public');
+        $orders = [];
+        foreach (['cod', 'online', 'split'] as $payment) {
+            $this->actingAs($this->admin, 'web')
+                ->post(route('admin.orders.store'), [
+                    'customer_name' => 'Completion ' . $payment,
+                    'customer_phone' => '0300000000' . count($orders),
+                    'payment_type' => Order::PAYMENT_COD,
+                    'items' => [['name' => 'Test item', 'quantity' => 1, 'unit_price' => 100]],
+                    'pickup_address' => 'Shop',
+                    'destination_address' => 'Customer address',
+                    'city_id' => $this->city->id,
+                    'rider_id' => $payment === 'cod' ? null : $this->rider->id,
+                ])->assertSessionHasNoErrors()->assertRedirect();
+
+            $order = Order::where('customer_name', 'Completion ' . $payment)->firstOrFail();
+            $orders[] = $order;
+            $url = "/api/orders/{$order->id}";
+            $this->actingAs($this->riderUser, 'sanctum');
+
+            if ($payment === 'cod') {
+                $this->getJson('/api/orders/available')->assertJsonPath('data.0.id', $order->id);
+                $this->postJson($url . '/accept')->assertOk();
+                $this->postJson($url . '/pickup')->assertJsonPath('data.new_status', Order::STATUS_PICKUP);
+                $this->postJson($url . '/in-transit')->assertJsonPath('data.new_status', Order::STATUS_IN_TRANSIT);
+            }
+
+            $this->postJson($url . '/delivery')->assertUnprocessable();
+            if ($payment !== 'cod') {
+                $this->post($url . '/mark-online', [
+                    'online_amount' => $payment === 'online' ? '100.00' : '40.00',
+                    'slip' => UploadedFile::fake()->image('proof.jpg'),
+                ], ['Accept' => 'application/json'])->assertOk();
+                Storage::disk('public')->assertExists($order->fresh()->payment_slip_path);
+            }
+            if ($payment !== 'online') {
+                $this->postJson($url . '/collect-cod')
+                    ->assertOk()->assertJsonPath('data.cod_due', $payment === 'split' ? 60 : 100);
+            }
+
+            $this->postJson($url . '/delivery')
+                ->assertOk()->assertJsonPath('data.new_status', Order::STATUS_DELIVERY);
+            $this->postJson($url . '/complete')
+                ->assertOk()->assertJsonPath('data.new_status', Order::STATUS_COMPLETED);
+            $this->postJson($url . '/complete')->assertUnprocessable();
+            $this->getJson('/api/orders?status=active')->assertJsonCount(0, 'data');
+            $this->getJson('/api/orders?status=done')->assertJsonFragment([
+                'id' => $order->id, 'status' => Order::STATUS_COMPLETED,
+            ]);
+
+            $this->actingAs($this->admin, 'web')
+                ->get(route('admin.orders.index', ['status' => Order::STATUS_COMPLETED]))
+                ->assertOk()->assertSee($order->customer_name);
+            $this->get(route('admin.orders.show', $order))
+                ->assertOk()->assertSee('Order completed successfully');
+        }
+
+        $this->get(route('admin.dashboard'))->assertOk()->assertViewHas('stats', fn ($stats) =>
+            $stats['completed_orders'] === 3 && $stats['active_orders'] === 0
+        );
+        $this->get(route('admin.riders.history', $this->rider))
+            ->assertOk()->assertViewHas('summary', fn ($summary) =>
+                $summary['total_completed'] === 3 && $summary['total_clear'] === 1
+                && $summary['total_cash'] === 160.0
+            );
+        $this->post(route('admin.riders.settle', $this->rider))->assertSessionHas('success');
+        $this->assertDatabaseHas('cash_settlements', [
+            'rider_id' => $this->rider->id,
+            'amount' => 160,
+            'cod_orders_count' => 2,
+            'clear_orders_count' => 1,
+        ]);
+        foreach ($orders as $order) {
+            $this->assertTrue($order->fresh()->cod_settled);
+        }
+
+        $this->get(route('admin.riders.history', $this->rider))
+            ->assertOk()
+            ->assertViewHas('summary', fn ($summary) =>
+                $summary['total_cash'] === 0.0 && $summary['total_cash_settled'] === 160.0
+            )
+            ->assertViewHas('byDay', fn ($days) =>
+                $days->first()->cash_orders === 2 && $days->first()->cash_amount === 160.0
+            )
+            ->assertViewHas('byMonth', fn ($months) =>
+                $months->first()->cash_orders === 2 && $months->first()->cash_amount === 160.0
+            );
+
+        $this->actingAs($this->riderUser, 'sanctum')
+            ->getJson('/api/rider/history')->assertOk()
+            ->assertJsonPath('data.summary.total_completed', 3)
+            ->assertJsonPath('data.summary.total_clear', 1)
+            ->assertJsonPath('data.summary.total_cash', 0)
+            ->assertJsonPath('data.summary.total_cod_orders', 0);
+    }
+
     public function test_history_counts_paid_deliveries_after_settlement_without_increasing_pending_cash(): void
     {
         $finished = [
@@ -146,6 +244,61 @@ class RiderOrderWorkflowTest extends TestCase
             ->assertJsonPath('data.summary.total_cash', 150)
             ->assertJsonPath('data.by_month.0.clear_orders', 1)
             ->assertJsonPath('data.by_day.0.clear_orders', 1);
+    }
+
+    public function test_admin_can_close_paid_orders_when_no_cash_is_due(): void
+    {
+        $order = $this->order($this->city, $this->rider);
+        $order->update([
+            'status' => Order::STATUS_COMPLETED,
+            'completed_at' => now(),
+            'payment_type' => Order::PAYMENT_CLEAR,
+            'cod_collected' => true,
+        ]);
+
+        $this->actingAs($this->admin, 'web')
+            ->get(route('admin.riders.history', $this->rider))
+            ->assertOk()->assertSee('Close online paid orders');
+        $this->post(route('admin.riders.settle', $this->rider))->assertSessionHas('success');
+        $this->assertDatabaseHas('cash_settlements', [
+            'rider_id' => $this->rider->id,
+            'amount' => 0,
+            'cod_orders_count' => 0,
+            'clear_orders_count' => 1,
+        ]);
+        $this->get(route('admin.riders.settlements', ['rider_id' => $this->rider->id]))
+            ->assertOk()
+            ->assertSee('Online paid in this settlement:')
+            ->assertSee(route('admin.orders.show', $order));
+    }
+
+    public function test_online_payment_history_counts_only_the_online_portion_and_links_the_slip(): void
+    {
+        $full = $this->order($this->city, $this->rider);
+        $full->update(['customer_name' => 'Full online customer', 'payment_type' => Order::PAYMENT_CLEAR]);
+        $split = $this->order($this->city, $this->rider);
+        $split->update([
+            'customer_name' => 'Split customer',
+            'prepaid_amount' => 40,
+            'payment_marked_online_at' => now(),
+            'payment_slip_path' => 'payment_slips/example.jpg',
+        ]);
+        $this->order($this->city, $this->rider)->update([
+            'customer_name' => 'Cash already paid customer',
+            'prepaid_amount' => 35,
+        ]);
+
+        $this->actingAs($this->admin, 'web')
+            ->get(route('admin.payments.online'))
+            ->assertOk()
+            ->assertSee('Full online customer')
+            ->assertSee('Split customer')
+            ->assertSee('SAR 140.00')
+            ->assertSee('SAR 60.00')
+            ->assertSee('storage/payment_slips/example.jpg')
+            ->assertDontSee('Cash already paid customer');
+        $this->get(route('admin.payments.online', ['method' => 'split', 'q' => '#' . $split->id]))
+            ->assertOk()->assertSee('Split customer')->assertDontSee('Full online customer');
     }
 
     public function test_duty_timestamps_follow_actual_status_transitions(): void

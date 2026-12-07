@@ -8,7 +8,12 @@
         <h2 class="mb-0">COD Collection History</h2>
         <div class="text-muted small">Permanent record of cash collected from riders</div>
     </div>
-    <a href="{{ route('admin.riders.index') }}" class="btn btn-outline-secondary btn-sm">Riders</a>
+    <div class="d-flex flex-wrap gap-2">
+        @if(auth()->user()->hasPermission('orders.view') || auth()->user()->hasPermission('orders.manage'))
+            <a href="{{ route('admin.payments.online') }}" class="btn btn-outline-primary btn-sm">Online Payments</a>
+        @endif
+        <a href="{{ route('admin.riders.index') }}" class="btn btn-outline-secondary btn-sm">Riders</a>
+    </div>
 </div>
 
 @if(session('success'))
@@ -102,13 +107,13 @@
                         <td>{{ $s->orders_count }}</td>
                         <td class="small">
                             <div><strong>COD:</strong> {{ $s->cod_orders_count ?? $s->orders_count }} ord / {{ $s->cod_items_count ?? $s->items_count }} items</div>
-                            <div><strong>Paid:</strong> {{ $s->clear_orders_count ?? 0 }} ord / {{ $s->clear_items_count ?? 0 }} items</div>
+                            <div><strong>Online paid in this settlement:</strong> {{ $s->clear_orders_count ?? 0 }} ord / {{ $s->clear_items_count ?? 0 }} items</div>
                             <div class="text-muted">{{ $s->currency }} {{ number_format($s->amount, 2) }} collected</div>
                         </td>
                         <td>{{ $s->items_count }}</td>
                         <td>
                             <span class="small text-muted">
-                                @foreach(($s->order_ids ?? []) as $oid)
+                                @foreach(array_merge($s->order_ids ?? [], $s->clear_order_ids ?? []) as $oid)
                                     <a href="{{ route('admin.orders.show', $oid) }}">#{{ $oid }}</a>@if(!$loop->last), @endif
                                 @endforeach
                             </span>

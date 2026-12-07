@@ -182,8 +182,16 @@ class RiderController extends Controller
     /**
      * Rider delivery + COD cash history (day & month wise)
      */
+    private function unsettledPaidOrders(Rider $rider)
+    {
+        return $rider->orders()
+            ->where('payment_type', Order::PAYMENT_CLEAR)
+            ->where('status', Order::STATUS_COMPLETED)
+            ->where(fn ($query) => $query->where('cod_settled', false)->orWhereNull('cod_settled'));
+    }
+
     /**
-     * Admin collects pending COD cash from rider → rider balance becomes 0
+     * Record outstanding COD and completed online orders in a settlement.
      */
     public function settleCash(Request $request, Rider $rider)
     {
@@ -206,14 +214,7 @@ class RiderController extends Controller
             ->get();
 
         // Clear/paid completed not yet closed in settlement cycle
-        $pendingClear = Order::where('assigned_rider_id', $rider->id)
-            ->where('payment_type', Order::PAYMENT_CLEAR)
-            ->where('status', Order::STATUS_COMPLETED)
-            ->where(function ($q) {
-                $q->where('cod_settled', false)->orWhereNull('cod_settled');
-            })
-            ->with('items')
-            ->get();
+        $pendingClear = $this->unsettledPaidOrders($rider)->with('items')->get();
 
         if ($pendingCod->isEmpty() && $pendingClear->isEmpty()) {
             return back()->with('error', 'No pending COD/paid orders to settle for this rider.');
@@ -368,18 +369,20 @@ class RiderController extends Controller
             ->where(function ($q) {
                 $q->where('cod_settled', false)->orWhereNull('cod_settled');
             });
+        $cashToCollect = (float) (clone $codPending)->sum(DB::raw($cashDue));
         $applyOrderFilters($codPending, "COALESCE(cod_collected_at, completed_at, updated_at)");
 
-        $codAll = Order::where('assigned_rider_id', $rider->id)
+        $cashReceived = Order::where('assigned_rider_id', $rider->id)
             ->where('payment_type', Order::PAYMENT_COD)
             ->where('cod_collected', true);
-        $applyOrderFilters($codAll, "COALESCE(cod_collected_at, completed_at, updated_at)");
+        $filteredCashReceived = clone $cashReceived;
+        $applyOrderFilters($filteredCashReceived, "COALESCE(cod_collected_at, completed_at, updated_at)");
 
         $summary = [
             'total_completed'    => (clone $completedBase)->count(),
             'total_cod_orders'   => (clone $codPending)->count(),
             'total_cash'         => (float) (clone $codPending)->get()->sum(fn ($o) => max(0, (float) $o->total - (float) ($o->prepaid_amount ?? 0))),
-            'total_cash_settled' => (float) (clone $codAll)->where('cod_settled', true)->sum('total'),
+            'total_cash_settled' => (float) (clone $filteredCashReceived)->where('cod_settled', true)->sum(DB::raw($cashDue)),
             'total_clear'        => (clone $completedBase)->where('payment_type', Order::PAYMENT_CLEAR)->count(),
             'currency'           => 'SAR',
         ];
@@ -395,16 +398,7 @@ class RiderController extends Controller
                 \DB::raw('COALESCE(SUM(total), 0) as total_amount')
             )->groupBy('day')->orderByDesc('day')->get()->keyBy('day');
 
-        $dayCashQ = Order::where('assigned_rider_id', $rider->id)
-            ->where('payment_type', Order::PAYMENT_COD)
-            ->where(function ($q) {
-                $q->where('cod_collected', true)->orWhere('status', Order::STATUS_COMPLETED);
-            })
-            ->where(function ($q) {
-                $q->where('cod_settled', false)->orWhereNull('cod_settled');
-            });
-        $applyOrderFilters($dayCashQ, "COALESCE(cod_collected_at, completed_at, updated_at)");
-        $dayCash = $dayCashQ->select(
+        $dayCash = (clone $filteredCashReceived)->select(
                 \DB::raw("DATE(COALESCE(cod_collected_at, completed_at, updated_at)) as day"),
                 \DB::raw('COUNT(*) as cash_orders'),
                 \DB::raw("SUM({$cashDue}) as cash_amount")
@@ -435,15 +429,7 @@ class RiderController extends Controller
                 \DB::raw("SUM(CASE WHEN payment_type = 'cod' THEN 1 ELSE 0 END) as cod_order_count")
             )->groupBy('month')->orderByDesc('month')->get()->keyBy('month');
 
-        $monthCash = Order::where('assigned_rider_id', $rider->id)
-            ->where('payment_type', Order::PAYMENT_COD)
-            ->where(function ($q) {
-                $q->where('cod_collected', true)->orWhere('status', Order::STATUS_COMPLETED);
-            })
-            ->where(function ($q) {
-                $q->where('cod_settled', false)->orWhereNull('cod_settled');
-            })
-            ->select(
+        $monthCash = $cashReceived->select(
                 \DB::raw($monthKey('COALESCE(cod_collected_at, completed_at, updated_at)').' as month'),
                 \DB::raw('COUNT(*) as cash_orders'),
                 \DB::raw("SUM({$cashDue}) as cash_amount")
@@ -469,11 +455,12 @@ class RiderController extends Controller
         $applyOrderFilters($recentQ);
         $recentOrders = $recentQ->orderByDesc(\DB::raw('COALESCE(completed_at, updated_at)'))->paginate(50, ['*'], 'orders_page')->withQueryString();
 
+        $pendingPaidCount = $this->unsettledPaidOrders($rider)->count();
         $settlements = CashSettlement::where('rider_id', $rider->id)->with('collector')->latest()->limit(50)->get();
 
         return view('admin.riders.history', compact(
             'rider', 'summary', 'byDay', 'byMonth', 'recentOrders', 'month',
-            'availableMonths', 'settlements', 'paymentType', 'dateFrom', 'dateTo'
+            'availableMonths', 'settlements', 'paymentType', 'dateFrom', 'dateTo', 'pendingPaidCount', 'cashToCollect'
         ));
     }
 

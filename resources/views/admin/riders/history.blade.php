@@ -147,19 +147,22 @@
         </div>
     </div>
 </div>
-{{-- Collect cash from rider --}}
-@if(($summary['total_cash'] ?? 0) > 0)
+@if($cashToCollect > 0 || $pendingPaidCount > 0)
 <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
     <div>
-        <strong>Pending with rider:</strong>
-        {{ $summary['currency'] }} {{ number_format($summary['total_cash'], 2) }}
-        <span class="text-muted small">({{ $summary['total_cod_orders'] }} COD orders)</span>
+        @if($cashToCollect > 0)
+            <strong>Cash to collect:</strong>
+            {{ $summary['currency'] }} {{ number_format($cashToCollect, 2) }}
+        @endif
+        @if($pendingPaidCount > 0)
+            <div><strong>Online paid orders to close:</strong> {{ $pendingPaidCount }}</div>
+        @endif
     </div>
     <form method="POST" action="{{ route('admin.riders.settle', $rider) }}"
-          onsubmit="return confirm('Collect all pending COD cash from this rider? Balance will become 0.');">
+          onsubmit="return confirm('Settle all pending orders shown above for this rider?');">
         @csrf
         <button type="submit" class="btn btn-dark btn-sm">
-            <x-admin.icon name="cash-stack" /> Collect cash (set balance to 0)
+            <x-admin.icon name="cash-stack" /> {{ $cashToCollect > 0 ? 'Collect cash and settle orders' : 'Close online paid orders' }}
         </button>
     </form>
 </div>
@@ -214,8 +217,8 @@
                             <tr>
                                 <th>Date</th>
                                 <th class="text-center">Delivered</th>
-                                <th class="text-center">Cash orders</th>
-                                <th class="text-end">Cash</th>
+                                <th class="text-center">COD cash orders</th>
+                                <th class="text-end">Cash received</th>
                             </tr>
                         </thead>
                         <tbody>

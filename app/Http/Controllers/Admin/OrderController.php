@@ -97,6 +97,54 @@ class OrderController extends Controller
     }
 
 
+    public function onlinePayments(Request $request)
+    {
+        $filters = $request->validate([
+            'q' => 'nullable|string|max:100',
+            'method' => 'nullable|in:clear,split',
+        ]);
+        $search = trim($filters['q'] ?? '');
+        $method = $filters['method'] ?? null;
+
+        $query = Order::query()->where(function ($query) use ($method) {
+            if ($method !== 'split') {
+                $query->where('payment_type', Order::PAYMENT_CLEAR);
+            }
+            if ($method !== 'clear') {
+                $query->orWhere(function ($split) {
+                    $split->where('payment_type', Order::PAYMENT_COD)
+                        ->where('prepaid_amount', '>', 0)
+                        ->where(fn ($proof) => $proof->whereNotNull('payment_marked_online_at')
+                            ->orWhereNotNull('payment_slip_path'));
+                });
+            }
+        });
+
+        if ($search !== '') {
+            $query->where(function ($query) use ($search) {
+                $query->where('customer_name', 'like', '%' . $search . '%')
+                    ->orWhere('customer_phone', 'like', '%' . $search . '%');
+                $id = ltrim($search, '#');
+                if (ctype_digit($id)) {
+                    $query->orWhere('orders.id', (int) $id);
+                }
+            });
+        }
+
+        // Older fully paid orders may not have a separate prepaid amount.
+        $onlineAmount = "CASE WHEN payment_type = 'clear' THEN total ELSE prepaid_amount END";
+        $totals = (clone $query)->select('currency')
+            ->selectRaw("SUM({$onlineAmount}) AS amount")
+            ->groupBy('currency')->orderBy('currency')->get();
+
+        $payments = $query->with('rider.user:id,name')
+            ->select('orders.*')->selectRaw("{$onlineAmount} AS online_amount")
+            ->orderByRaw('COALESCE(payment_marked_online_at, created_at) DESC')
+            ->orderByDesc('id')->paginate(20)->withQueryString();
+
+        return view('admin.orders.online-payments', compact('payments', 'totals', 'search', 'method'));
+    }
+
     private function applyOrderFilters(Builder $query, Request $request): void
     {
         if ($request->input('status') === 'open') {
