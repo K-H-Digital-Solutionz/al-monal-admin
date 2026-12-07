@@ -101,16 +101,17 @@ In **GitHub → Settings → Secrets and variables → Actions**, add:
 | Variable | `CPANEL_APP_URL` | `https://al-monal.khdigitalexperts.com` or your final HTTPS domain |
 | Variable | `CPANEL_PHP_BIN` | Optional CLI path, e.g. `/opt/cpanel/ea-php83/root/usr/bin/php` |
 | Variable | `CPANEL_COMPOSER` | Optional Composer executable or absolute path to `composer.phar` |
-| Variable | `CPANEL_DEPLOY_ENABLED` | Set to `true` after the other settings are ready |
+| Variable | `CPANEL_DEPLOY_ENABLED` | Leave unset until the workflow is on GitHub and the other settings are ready |
 
 Test SSH from your machine before enabling deployment. The workflow uses the SSH host key to verify the server.
 
 ## 5. Deploy and verify
 
-1. In GitHub, open **Actions → Deploy Laravel to cPanel → Run workflow** and choose `main`.
-2. Check the run log. The job installs Node dependencies, compiles Vite, uploads the Laravel release, installs Composer dependencies, runs pending migrations, and activates the release.
-3. Open `/login` on the live domain. Use your existing production admin account. For a fresh database, provision an admin through cPanel Terminal with a unique password. Leave the demo seeder for local development.
-4. In admin, create a test rider and assign that rider a test order. Sign in to the APK configured for the live `/api` URL and verify that the order appears under **My Jobs**.
+1. Commit and push `.github/workflows/deploy-cpanel.yml` to `main`. Keep `CPANEL_DEPLOY_ENABLED` unset while preparing cPanel.
+2. Once SSH and the domain document root are ready, set `CPANEL_DEPLOY_ENABLED` to `true`. Open **Actions → Deploy Laravel to cPanel → Run workflow** and choose `main`.
+3. Check the run log. The job installs Node dependencies, compiles Vite, uploads the Laravel release, installs Composer dependencies, runs pending migrations, and activates the release.
+4. Open `/login` on the live domain. Use your existing production admin account. For a fresh database, provision an admin through cPanel Terminal with a unique password. Leave the demo seeder for local development.
+5. In admin, create a test rider and assign that rider a test order. Sign in to the APK configured for the live `/api` URL and verify that the order appears under **My Jobs**.
 
 ### First admin account on a new database
 
