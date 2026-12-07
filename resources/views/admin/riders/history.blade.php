@@ -16,7 +16,9 @@
         <div class="text-muted small">{{ $rider->user->email }} · {{ $rider->user->phone ?? '—' }}</div>
     </div>
     <div class="d-flex gap-2">
-        <a href="{{ route('admin.riders.edit', $rider) }}" class="btn btn-outline-primary btn-sm">Edit</a>
+        @if(!$rider->trashed() && auth()->user()->hasPermission('riders.manage'))
+            <a href="{{ route('admin.riders.edit', $rider) }}" class="btn btn-outline-primary btn-sm">Edit</a>
+        @endif
         <a href="{{ route('admin.riders.index') }}" class="btn btn-outline-secondary btn-sm">Back</a>
     </div>
 </div>
@@ -125,7 +127,7 @@
     <div class="card-body row g-3">
         <div class="col-md-4">
             <div class="text-muted small">Status</div>
-            <span class="badge {{ $rider->status === 'active' ? 'bg-success' : 'bg-secondary' }}">{{ $rider->status }}</span>
+            <span class="badge {{ $rider->status === 'active' ? 'bg-success' : 'bg-secondary' }}">{{ $rider->trashed() ? 'Deleted' : $rider->status }}</span>
         </div>
         <div class="col-md-4">
             <div class="text-muted small">Duty started</div>
@@ -147,7 +149,7 @@
         </div>
     </div>
 </div>
-@if($cashToCollect > 0 || $pendingPaidCount > 0)
+@if(($cashToCollect > 0 || $pendingPaidCount > 0) && (auth()->user()->hasPermission('riders.settle') || auth()->user()->hasPermission('riders.manage')))
 <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
     <div>
         @if($cashToCollect > 0)
@@ -312,9 +314,12 @@
 {{-- Permanent COD collection history for this rider --}}
 <div class="card border-0 shadow-sm mt-4">
     <div class="card-body">
+        @php $canSettle = auth()->user()->hasPermission('riders.settle') || auth()->user()->hasPermission('riders.manage'); @endphp
         <div class="d-flex justify-content-between align-items-center mb-3">
             <h5 class="mb-0">COD collections from this rider</h5>
-            <a href="{{ route('admin.riders.settlements', ['rider_id' => $rider->id]) }}" class="btn btn-sm btn-outline-dark">All collections</a>
+            @if($canSettle)
+                <a href="{{ route('admin.riders.settlements', ['rider_id' => $rider->id]) }}" class="btn btn-sm btn-outline-dark">All collections</a>
+            @endif
         </div>
         @if(isset($settlements) && $settlements->count())
             <div class="table-responsive">
@@ -327,6 +332,7 @@
                             <th>Items</th>
                             <th>Order IDs</th>
                             <th>By</th>
+                            @if($canSettle)<th>Actions</th>@endif
                         </tr>
                     </thead>
                     <tbody>
@@ -337,11 +343,20 @@
                             <td>{{ $s->orders_count }}</td>
                             <td>{{ $s->items_count }}</td>
                             <td class="small">
-                                @foreach(($s->order_ids ?? []) as $oid)
+                                @foreach(array_merge($s->order_ids ?? [], $s->clear_order_ids ?? []) as $oid)
                                     <a href="{{ route('admin.orders.show', $oid) }}">#{{ $oid }}</a>@if(!$loop->last), @endif
                                 @endforeach
                             </td>
                             <td>{{ $s->collector->name ?? '—' }}</td>
+                            @if($canSettle)
+                                <td>
+                                    <x-admin.protected-delete :action="route('admin.riders.settlements.destroy', $s)"
+                                        :title="'Delete collection #' . $s->id . '?'"
+                                        description="This removes the collection from totals and reopens its orders for settlement.">
+                                        Delete
+                                    </x-admin.protected-delete>
+                                </td>
+                            @endif
                         </tr>
                         @endforeach
                     </tbody>

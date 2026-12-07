@@ -6,24 +6,20 @@
 <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
     <h1 class="mb-0">Order #{{ $order->id }}</h1>
     <div class="d-flex gap-2">
+        @if(auth()->user()->hasPermission('orders.manage'))
         <a href="{{ route('admin.orders.edit', $order) }}" class="btn btn-dark btn-sm">
             <x-admin.icon name="pencil-square" /> Edit
         </a>
-        <form method="POST" action="{{ route('admin.orders.destroy', $order) }}"
-              onsubmit="return confirm('Delete Order #{{ $order->id }}? This cannot be undone.');">
-            @csrf
-            @method('DELETE')
-            <button type="submit" class="btn btn-outline-danger btn-sm">
-                <x-admin.icon name="trash" /> Delete
-            </button>
-        </form>
+        <x-admin.delete-order :order="$order" />
+        @endif
         <a href="{{ route('admin.orders.index') }}" class="btn btn-outline-secondary btn-sm">Back</a>
     </div>
 </div>
 
-@if($errors->any())
+@php $orderErrors = collect($errors->getMessages())->except(['deletion', 'current_password'])->flatten(); @endphp
+@if($orderErrors->isNotEmpty())
 <div class="alert alert-danger" role="alert">
-    <ul class="mb-0">@foreach($errors->all() as $message)<li>{{ $message }}</li>@endforeach</ul>
+    <ul class="mb-0">@foreach($orderErrors as $message)<li>{{ $message }}</li>@endforeach</ul>
 </div>
 @endif
 @if(session('success'))
@@ -211,6 +207,16 @@
                     @endif
                 @endif
 
+                @if(auth()->user()->hasPermission('orders.manage') && $order->hasRecordedOnlinePayment() && $order->canRemoveOnlinePayment())
+                    <div class="mt-3">
+                        <x-admin.protected-delete :action="route('admin.payments.online.destroy', $order)"
+                            :title="'Delete online payment for order #' . $order->id . '?'"
+                            description="The online amount and slip will be removed. Any unpaid amount becomes cash due. This action does not send a refund.">
+                            Delete online payment
+                        </x-admin.protected-delete>
+                    </div>
+                @endif
+
                 @if(!empty($order->payment_slip_path))
                     <hr>
                     <h6 class="mb-2">Payment proof</h6>
@@ -297,8 +303,8 @@
 @endif
 
 
-@if($order->status !== \App\Models\Order::STATUS_CANCELLED)
-<div class="card mb-3 border-danger border-opacity-25">
+@if($order->status !== \App\Models\Order::STATUS_CANCELLED && auth()->user()->hasPermission('orders.manage'))
+<div id="cancel-order" class="card mb-3 border-danger border-opacity-25">
     <div class="card-body">
         <h5 class="text-danger mb-3"><x-admin.icon name="x-circle" /> Cancel order</h5>
         <p class="small text-muted">Admin can cancel anytime. Rider will not see it in Available / My Jobs. If assigned, it appears under Done with this reason.</p>

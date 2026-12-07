@@ -75,6 +75,9 @@
                     <th scope="col">Cash portion</th>
                     <th scope="col">Order status</th>
                     <th scope="col">Payment slip</th>
+                    @if(auth()->user()->hasPermission('orders.manage'))
+                        <th scope="col">Actions</th>
+                    @endif
                 </tr>
             </thead>
             <tbody>
@@ -113,9 +116,22 @@
                                 <span class="text-muted text-nowrap">No slip</span>
                             @endif
                         </td>
+                        @if(auth()->user()->hasPermission('orders.manage'))
+                            <td>
+                                @if($order->canRemoveOnlinePayment())
+                                    <x-admin.protected-delete :action="route('admin.payments.online.destroy', $order)"
+                                        :title="'Delete online payment for order #' . $order->id . '?'"
+                                        description="The online amount and slip will be removed. Any unpaid amount becomes cash due. This action does not send a refund.">
+                                        Delete
+                                    </x-admin.protected-delete>
+                                @else
+                                    <span class="text-muted">—</span>
+                                @endif
+                            </td>
+                        @endif
                     </tr>
                 @empty
-                    <tr><td colspan="8" class="text-center text-muted py-4">No online payments match your filters.</td></tr>
+                    <tr><td colspan="{{ auth()->user()->hasPermission('orders.manage') ? 9 : 8 }}" class="text-center text-muted py-4">No online payments match your filters.</td></tr>
                 @endforelse
             </tbody>
         </table>

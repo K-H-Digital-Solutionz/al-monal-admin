@@ -106,7 +106,7 @@ class Order extends Model
 
     public function rider()
     {
-        return $this->belongsTo(Rider::class, 'assigned_rider_id');
+        return $this->belongsTo(Rider::class, 'assigned_rider_id')->withTrashed();
     }
 
     public function creator()
@@ -179,6 +179,23 @@ class Order extends Model
         }
         return CityDetector::detect($this->destination_address);
     }
+    public function hasRecordedOnlinePayment(): bool
+    {
+        return $this->payment_type === self::PAYMENT_CLEAR
+            || ((float) $this->prepaid_amount > 0 && ($this->payment_marked_online_at || $this->payment_slip_path));
+    }
+
+    public function canRemoveOnlinePayment(): bool
+    {
+        return !in_array($this->status, [self::STATUS_DELIVERY, self::STATUS_COMPLETED], true)
+            && ($this->payment_type !== self::PAYMENT_COD || !$this->cod_collected);
+    }
+
+    public function deletionRequiresPassword(): bool
+    {
+        return $this->hasRecordedOnlinePayment() || $this->cod_collected;
+    }
+
     /** Cash COD still due from customer (total minus already prepaid/online portion) */
     public function codDueAmount(): float
     {

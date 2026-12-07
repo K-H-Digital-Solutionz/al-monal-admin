@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Order;
+use App\Models\CashSettlement;
 use App\Models\City;
 use App\Models\OrderItem;
 use App\Models\OrderStatusHistory;
@@ -347,7 +348,7 @@ class OrderController extends Controller
             'destination_lat'     => 'nullable|numeric',
             'destination_lng'     => 'nullable|numeric',
             'city_id'             => 'required|exists:cities,id',
-            'rider_id'            => 'nullable|exists:riders,id',
+            'rider_id'            => ['nullable', Rule::exists('riders', 'id')->whereNull('deleted_at')],
         ]);
 
 
@@ -403,7 +404,7 @@ class OrderController extends Controller
                 }
 
                 $rider = isset($validated['rider_id'])
-                    ? Rider::with('user:id,name')->findOrFail($validated['rider_id'])
+                    ? Rider::with('user:id,name')->lockForUpdate()->findOrFail($validated['rider_id'])
                     : null;
                 if ($rider && !$rider->servesCity((int) $validated['city_id'])) {
                     throw ValidationException::withMessages(['rider_id' => 'This rider is not approved for the destination city.']);
@@ -629,29 +630,96 @@ class OrderController extends Controller
             ->with('success', 'Order #' . $order->id . ' updated successfully.');
     }
 
-    public function destroy(Order $order)
+    public function destroy(Request $request, Order $order)
     {
         $id = $order->id;
-
-        DB::transaction(function () use ($order) {
-            $order->items()->delete();
-            $order->statusHistories()->delete();
+        $slip = DB::transaction(function () use ($id, $request) {
+            $order = Order::whereKey($id)->lockForUpdate()->firstOrFail();
+            $this->ensureOrderIsNotInSettlement($order);
+            if ($order->deletionRequiresPassword()) {
+                $request->validate(['current_password' => ['required', 'string', 'current_password:web']]);
+            }
+            $slip = $order->payment_slip_path;
             $order->delete();
-        });
 
-        return redirect()->route('admin.orders.index')
-            ->with('success', "Order #{$id} deleted.");
+            return $slip;
+        });
+        $this->deleteUnusedSlip($slip);
+
+        return $request->expectsJson()
+            ? response()->noContent()
+            : redirect()->route('admin.orders.index')->with('success', "Order #{$id} deleted.");
+    }
+
+    public function destroyOnlinePayment(Request $request, Order $order)
+    {
+        $request->validate(['current_password' => ['required', 'string', 'current_password:web']]);
+
+        $slip = DB::transaction(function () use ($order, $request) {
+            $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            abort_unless($order->hasRecordedOnlinePayment(), 404);
+
+            $this->ensureOrderIsNotInSettlement($order);
+            if (!$order->canRemoveOnlinePayment()) {
+                throw ValidationException::withMessages([
+                    'deletion' => 'This payment is linked to a delivered order or collected cash. Correct the order and cash records before deleting the payment.',
+                ]);
+            }
+
+            $slip = $order->payment_slip_path;
+            $order->update([
+                'payment_type' => Order::PAYMENT_COD,
+                'prepaid_amount' => 0,
+                'payment_slip_path' => null,
+                'payment_marked_online_at' => null,
+                'cod_collected' => false,
+                'cod_collected_at' => null,
+                'cod_collected_by' => null,
+                'cod_settled' => false,
+                'cod_settled_at' => null,
+                'cod_settled_by' => null,
+            ]);
+            $order->statusHistories()->create([
+                'status' => $order->status,
+                'changed_by' => $request->user()->id,
+                'notes' => 'Admin removed the online payment entry.',
+            ]);
+
+            return $slip;
+        });
+        $this->deleteUnusedSlip($slip);
+
+        return $request->expectsJson()
+            ? response()->noContent()
+            : back()->with('success', "Online payment removed from order #{$order->id}.");
+    }
+
+    private function ensureOrderIsNotInSettlement(Order $order): void
+    {
+        if (CashSettlement::containingOrder($order->id)->exists()) {
+            throw ValidationException::withMessages([
+                'deletion' => 'This order is part of a cash settlement. Delete that settlement first to reopen its balance.',
+            ]);
+        }
+    }
+
+    private function deleteUnusedSlip(?string $path): void
+    {
+        if ($path && !Order::where('payment_slip_path', $path)->exists()) {
+            Storage::disk('public')->delete($path);
+        }
     }
 
     public function assignRider(Request $request, Order $order)
     {
         $data = $request->validate([
-            'rider_id' => 'required|exists:riders,id',
+            'rider_id' => ['required', Rule::exists('riders', 'id')->whereNull('deleted_at')],
         ]);
 
         $rider = Rider::with('user')->findOrFail($data['rider_id']);
 
         DB::transaction(function () use ($order, $rider) {
+            Rider::whereKey($rider->id)->lockForUpdate()->firstOrFail();
             $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
             if (in_array($order->status, [Order::STATUS_COMPLETED, Order::STATUS_CANCELLED], true)) {
                 throw ValidationException::withMessages(['rider_id' => 'Cannot assign a completed or cancelled order.']);

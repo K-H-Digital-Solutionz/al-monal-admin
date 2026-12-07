@@ -5,7 +5,14 @@
 @section('content')
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h2 class="mb-0">Edit Rider</h2>
-    <a href="{{ route('admin.riders.index') }}" class="btn btn-outline-secondary">Back</a>
+    <div class="d-flex gap-2 align-items-center">
+        <x-admin.protected-delete :action="route('admin.riders.destroy', $rider)"
+            :title="'Delete rider ' . $rider->user->name . '?'"
+            description="This removes the rider from dispatch and signs them out. Their completed orders and collections stay in history.">
+            Delete rider
+        </x-admin.protected-delete>
+        <a href="{{ route('admin.riders.index') }}" class="btn btn-outline-secondary">Back</a>
+    </div>
 </div>
 
 

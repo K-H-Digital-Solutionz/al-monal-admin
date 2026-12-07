@@ -57,6 +57,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
         Route::get('/orders/{order}/edit', [OrderController::class, 'edit'])->name('orders.edit');
         Route::put('/orders/{order}', [OrderController::class, 'update'])->name('orders.update.put');
         Route::post('/orders/{order}/update', [OrderController::class, 'update'])->name('orders.update');
+        Route::delete('/online-payments/{order}', [OrderController::class, 'destroyOnlinePayment'])->name('payments.online.destroy');
         Route::delete('/orders/{order}', [OrderController::class, 'destroy'])->name('orders.destroy');
         Route::post('/orders/{order}/assign', [OrderController::class, 'assignRider'])->name('orders.assign');
         Route::post('/orders/{order}/status', [OrderController::class, 'updateStatus'])->name('orders.status');
@@ -70,17 +71,19 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     });
     Route::middleware('permission:riders.view,riders.manage')->group(function () {
         Route::get('/riders', [RiderController::class, 'index'])->name('riders.index');
-        Route::get('/riders/{rider}/history', [RiderController::class, 'history'])->name('riders.history');
+        Route::get('/riders/{rider}/history', [RiderController::class, 'history'])->withTrashed()->name('riders.history');
         Route::get('/riders/{rider}/location-logs', [RiderController::class, 'locationLogs'])->name('riders.locationLogs');
         Route::get('/riders/{rider}/activity-logs', [RiderController::class, 'activityLogs'])->name('riders.activityLogs');
     });
     Route::middleware('permission:riders.manage')->group(function () {
         Route::get('/riders/{rider}/edit', [RiderController::class, 'edit'])->name('riders.edit');
         Route::put('/riders/{rider}', [RiderController::class, 'update'])->name('riders.update');
+        Route::delete('/riders/{rider}', [RiderController::class, 'destroy'])->name('riders.destroy');
         Route::post('/riders/{rider}/toggle', [RiderController::class, 'toggleStatus'])->name('riders.toggle');
     });
     Route::middleware('permission:riders.settle,riders.manage')->group(function () {
-        Route::post('/riders/{rider}/settle-cash', [RiderController::class, 'settleCash'])->name('riders.settle');
+        Route::post('/riders/{rider}/settle-cash', [RiderController::class, 'settleCash'])->withTrashed()->name('riders.settle');
+        Route::delete('/cash-settlements/{settlement}', [RiderController::class, 'destroySettlement'])->name('riders.settlements.destroy');
         Route::get('/cash-settlements', [RiderController::class, 'settlements'])->name('riders.settlements');
     });
 

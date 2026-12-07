@@ -243,7 +243,15 @@
                             </td>
                             <td>{{ $order->created_at->format('d M Y, H:i') }}</td>
                             <td>
-                                <a href="{{ route('admin.orders.show', $order) }}" class="btn btn-sm btn-outline-primary admin-inline-icon" aria-label="View order {{ $order->id }}"><x-admin.icon name="arrow-up-right" /> View</a>
+                                <div class="d-flex flex-wrap gap-1">
+                                    <a href="{{ route('admin.orders.show', $order) }}" class="btn btn-sm btn-outline-primary admin-inline-icon" aria-label="View order {{ $order->id }}"><x-admin.icon name="arrow-up-right" /> View</a>
+                                    @if($canManage)
+                                        @if($order->status !== \App\Models\Order::STATUS_CANCELLED)
+                                            <a href="{{ route('admin.orders.show', $order) }}#cancel-order" class="btn btn-sm btn-outline-secondary">Cancel order</a>
+                                        @endif
+                                        <x-admin.delete-order :order="$order" />
+                                    @endif
+                                </div>
                             </td>
                         </tr>
                     @empty

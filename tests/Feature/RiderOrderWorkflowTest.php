@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CashSettlement;
 use App\Models\City;
 use App\Models\Order;
 use App\Models\Rider;
@@ -318,6 +319,86 @@ class RiderOrderWorkflowTest extends TestCase
             ->assertJsonPath('data.rider.duty_started_at', $startedAt)
             ->assertJsonPath('data.rider.status', 'inactive');
         $this->assertSame(2, $this->rider->statusLogs()->count());
+    }
+
+    public function test_rider_deletion_checks_the_admin_password_and_preserves_completed_orders(): void
+    {
+        $order = $this->order($this->city, $this->rider);
+        $this->riderUser->createToken('test');
+        $url = route('admin.riders.destroy', $this->rider);
+
+        $this->actingAs($this->admin, 'web');
+        $this->deleteJson(route('admin.admins.destroy', $this->riderUser))->assertNotFound();
+        $this->deleteJson($url, ['current_password' => 'wrong'])
+            ->assertUnprocessable()->assertJsonValidationErrors('current_password');
+        $this->deleteJson($url, ['current_password' => 'password'])
+            ->assertUnprocessable()->assertJsonValidationErrors('deletion');
+
+        $order->update(['status' => Order::STATUS_COMPLETED, 'completed_at' => now()]);
+        $this->deleteJson($url, ['current_password' => 'password'])->assertNoContent();
+        $this->assertSoftDeleted($this->rider);
+        $this->assertSame(0, $this->riderUser->tokens()->count());
+        $this->assertSame($this->rider->id, $order->fresh()->rider->id);
+        $this->get(route('admin.riders.history', $this->rider))->assertOk()->assertSee('Deleted');
+    }
+
+    public function test_deleting_a_collection_reopens_cash_without_removing_delivery_history(): void
+    {
+        $order = $this->order($this->city, $this->rider);
+        $order->update(['status' => Order::STATUS_COMPLETED, 'cod_collected' => true]);
+
+        $this->actingAs($this->admin, 'web')
+            ->post(route('admin.riders.settle', $this->rider))->assertSessionHas('success');
+        $settlement = CashSettlement::firstOrFail();
+        $settlementUrl = route('admin.riders.settlements.destroy', $settlement);
+        $orderUrl = route('admin.orders.destroy', $order);
+
+        $this->get(route('admin.riders.settlements'))->assertOk()->assertSee($settlementUrl);
+        $this->get(route('admin.riders.history', $this->rider))->assertOk()->assertSee($settlementUrl);
+        $this->deleteJson($orderUrl)->assertUnprocessable()->assertJsonValidationErrors('deletion');
+        $this->deleteJson($settlementUrl)->assertUnprocessable()->assertJsonValidationErrors('current_password');
+        $this->deleteJson($settlementUrl, ['current_password' => 'password'])->assertNoContent();
+
+        $this->assertSoftDeleted($settlement);
+        $this->assertFalse($order->fresh()->cod_settled);
+        $this->assertTrue($order->fresh()->cod_collected);
+        $this->get(route('admin.riders.history', $this->rider))->assertOk()
+            ->assertViewHas('summary', fn ($summary) => $summary['total_cash'] === 100.0);
+        $this->deleteJson($orderUrl)->assertUnprocessable()->assertJsonValidationErrors('current_password');
+        $this->deleteJson($orderUrl, ['current_password' => 'password'])->assertNoContent();
+        $this->assertModelMissing($order);
+        $unpaid = $this->order($this->city, $this->rider);
+        $this->deleteJson(route('admin.orders.destroy', $unpaid))->assertNoContent();
+        $this->assertModelMissing($unpaid);
+    }
+
+    public function test_online_payment_requires_admin_password_and_removes_only_the_payment(): void
+    {
+        Storage::fake('public');
+        $order = $this->order($this->city, $this->rider);
+        $path = 'payment_slips/test.jpg';
+        Storage::disk('public')->put($path, 'test');
+        $order->update([
+            'payment_type' => Order::PAYMENT_CLEAR,
+            'prepaid_amount' => 100,
+            'payment_slip_path' => $path,
+            'cod_collected' => true,
+        ]);
+
+        $url = route('admin.payments.online.destroy', $order);
+        $this->actingAs($this->admin, 'web');
+        $this->deleteJson($url, ['current_password' => 'wrong'])
+            ->assertUnprocessable()->assertJsonValidationErrors('current_password');
+        $order->update(['status' => Order::STATUS_DELIVERY]);
+        $this->deleteJson($url, ['current_password' => 'password'])
+            ->assertUnprocessable()->assertJsonValidationErrors('deletion');
+        $order->update(['status' => Order::STATUS_RIDER_ASSIGNED]);
+        $this->deleteJson($url, ['current_password' => 'password'])->assertNoContent();
+        $this->assertSame(Order::PAYMENT_COD, $order->fresh()->payment_type);
+        $this->assertSame(100.0, $order->fresh()->codDueAmount());
+        $this->assertSame(Order::STATUS_RIDER_ASSIGNED, $order->fresh()->status);
+        Storage::disk('public')->assertMissing($path);
+        $this->get(route('admin.payments.online'))->assertOk()->assertDontSee($order->customer_name);
     }
 
     private function order(City $city, ?Rider $rider = null): Order

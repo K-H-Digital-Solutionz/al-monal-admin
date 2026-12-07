@@ -80,10 +80,16 @@
                     </div>
                 @endif
             @endforeach
+            @foreach(['current_password', 'deletion'] as $deleteField)
+                @error($deleteField)
+                    <div class="alert alert-danger" role="alert">{{ $message }}</div>
+                @enderror
+            @endforeach
             @yield('content')
         </main>
     </div>
 </div>
+@stack('modals')
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 @stack('scripts')
 <script src="{{ asset('js/admin-select.js') }}?v={{ filemtime(public_path('js/admin-select.js')) }}" defer></script>

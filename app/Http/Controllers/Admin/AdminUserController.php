@@ -92,17 +92,25 @@ class AdminUserController extends Controller
         return redirect()->route('admin.admins.index')->with('success', 'Admin updated.');
     }
 
-    public function destroy(User $admin)
+    public function destroy(Request $request, User $admin)
     {
         $this->authorizeManage();
+        abort_unless($admin->role === 'admin', 404);
+
         if ($admin->isSuperAdmin()) {
-            return back()->with('error', 'Super admin cannot be deleted.');
+            return $request->expectsJson()
+                ? response()->json(['message' => 'Super admin cannot be deleted.'], 422)
+                : back()->with('error', 'Super admin cannot be deleted.');
         }
         if ($admin->id === auth()->id()) {
-            return back()->with('error', 'You cannot delete yourself.');
+            return $request->expectsJson()
+                ? response()->json(['message' => 'You cannot delete yourself.'], 422)
+                : back()->with('error', 'You cannot delete yourself.');
         }
         $admin->delete();
-        return back()->with('success', 'Admin deleted.');
+        return $request->expectsJson()
+            ? response()->noContent()
+            : back()->with('success', 'Admin deleted.');
     }
 
     public function passwordForm()

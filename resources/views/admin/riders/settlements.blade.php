@@ -89,6 +89,7 @@
                     <th>Items</th>
                     <th>Order IDs</th>
                     <th>Collected by</th>
+                    <th>Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -119,10 +120,17 @@
                             </span>
                         </td>
                         <td>{{ $s->collector->name ?? '—' }}</td>
+                        <td>
+                            <x-admin.protected-delete :action="route('admin.riders.settlements.destroy', $s)"
+                                :title="'Delete collection #' . $s->id . '?'"
+                                description="This removes the collection from totals and reopens its orders for settlement.">
+                                Delete
+                            </x-admin.protected-delete>
+                        </td>
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="9" class="text-center text-muted py-5">No cash collections yet.</td>
+                        <td colspan="10" class="text-center text-muted py-5">No cash collections yet.</td>
                     </tr>
                 @endforelse
             </tbody>

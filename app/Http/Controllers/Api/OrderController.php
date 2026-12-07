@@ -79,6 +79,11 @@ class OrderController extends Controller
 
         try {
             $order = DB::transaction(function () use ($id, $rider, $request) {
+                $rider = $rider->newQuery()->whereKey($rider->id)->lockForUpdate()->first();
+                if (!$rider?->isActive()) {
+                    abort(403, 'You must be Active to accept jobs.');
+                }
+
                 $order = Order::where('id', $id)->lockForUpdate()->first();
 
                 if (!$order) {
@@ -286,81 +291,84 @@ class OrderController extends Controller
         ?string $timestampField,
         string $notes
     ) {
-        $rider = $request->user()->rider;
+        return DB::transaction(function () use ($request, $id, $newStatus, $allowedFrom, $timestampField, $notes) {
+            $rider = $request->user()->rider;
 
-        $order = Order::where('id', $id)
-            ->where('assigned_rider_id', $rider->id)
-            ->first();
+            $order = Order::where('id', $id)
+                ->where('assigned_rider_id', $rider->id)
+                ->lockForUpdate()
+                ->first();
 
-        if (!$order) {
-            return response()->json(['success' => false, 'message' => 'Order not found or not assigned to you.'], 404);
-        }
+            if (!$order) {
+                return response()->json(['success' => false, 'message' => 'Order not found or not assigned to you.'], 404);
+            }
 
-        // Expand allowed from for simplified flow (skip pickup / in-transit)
-        if ($newStatus === Order::STATUS_DELIVERY) {
-            $allowedFrom = array_values(array_unique(array_merge($allowedFrom, [
-                Order::STATUS_RIDER_ASSIGNED,
-                Order::STATUS_PICKUP,
-                Order::STATUS_IN_TRANSIT,
-            ])));
-        }
+            // Expand allowed from for simplified flow (skip pickup / in-transit)
+            if ($newStatus === Order::STATUS_DELIVERY) {
+                $allowedFrom = array_values(array_unique(array_merge($allowedFrom, [
+                    Order::STATUS_RIDER_ASSIGNED,
+                    Order::STATUS_PICKUP,
+                    Order::STATUS_IN_TRANSIT,
+                ])));
+            }
 
-        if (!in_array($order->status, $allowedFrom, true)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Invalid status transition from ' . $order->status . ' to ' . $newStatus,
-            ], 422);
-        }
-
-        // Confirm delivery only after COD collected or online/clear payment
-        if ($newStatus === Order::STATUS_DELIVERY) {
-            $paid = ($order->payment_type === Order::PAYMENT_CLEAR) || (bool) $order->cod_collected;
-            if (!$paid) {
+            if (!in_array($order->status, $allowedFrom, true)) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Please collect COD or mark online payment before confirming delivery.',
+                    'message' => 'Invalid status transition from ' . $order->status . ' to ' . $newStatus,
                 ], 422);
             }
-        }
 
-        $oldStatus = $order->status;
-        $order->status = $newStatus;
+            // Confirm delivery only after COD collected or online/clear payment
+            if ($newStatus === Order::STATUS_DELIVERY) {
+                $paid = ($order->payment_type === Order::PAYMENT_CLEAR) || (bool) $order->cod_collected;
+                if (!$paid) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Please collect COD or mark online payment before confirming delivery.',
+                    ], 422);
+                }
+            }
 
-        if ($timestampField) {
-            $order->{$timestampField} = now();
-        }
-        if ($newStatus === Order::STATUS_COMPLETED && !$order->delivered_at) {
-            $order->delivered_at = now();
-        }
-        // COD order completed → cash is with rider until admin settles
-        if ($newStatus === Order::STATUS_COMPLETED
-            && $order->payment_type === Order::PAYMENT_COD
-            && !$order->cod_collected
-            && !$order->cod_settled
-        ) {
-            $order->cod_collected = true;
-            $order->cod_collected_at = now();
-            $order->cod_collected_by = $request->user()->id;
-        }
-        $order->save();
+            $oldStatus = $order->status;
+            $order->status = $newStatus;
 
-        OrderStatusHistory::create([
-            'order_id'   => $order->id,
-            'status'     => $newStatus,
-            'changed_by' => $request->user()->id,
-            'notes'      => $notes,
-        ]);
+            if ($timestampField) {
+                $order->{$timestampField} = now();
+            }
+            if ($newStatus === Order::STATUS_COMPLETED && !$order->delivered_at) {
+                $order->delivered_at = now();
+            }
+            // COD order completed → cash is with rider until admin settles
+            if ($newStatus === Order::STATUS_COMPLETED
+                && $order->payment_type === Order::PAYMENT_COD
+                && !$order->cod_collected
+                && !$order->cod_settled
+            ) {
+                $order->cod_collected = true;
+                $order->cod_collected_at = now();
+                $order->cod_collected_by = $request->user()->id;
+            }
+            $order->save();
 
-        return response()->json([
-            'success' => true,
-            'message' => $notes,
-            'data' => [
+            OrderStatusHistory::create([
                 'order_id'   => $order->id,
-                'old_status' => $oldStatus,
-                'new_status' => $newStatus,
-                'updated_at' => $order->updated_at->toIso8601String(),
-            ],
-        ]);
+                'status'     => $newStatus,
+                'changed_by' => $request->user()->id,
+                'notes'      => $notes,
+            ]);
+
+            return response()->json([
+                'success' => true,
+                'message' => $notes,
+                'data' => [
+                    'order_id'   => $order->id,
+                    'old_status' => $oldStatus,
+                    'new_status' => $newStatus,
+                    'updated_at' => $order->updated_at->toIso8601String(),
+                ],
+            ]);
+        });
     }
 
 

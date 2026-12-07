@@ -15,6 +15,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\ValidationException;
 
 class RiderController extends Controller
 {
@@ -171,6 +172,28 @@ class RiderController extends Controller
             ->with('success', 'Rider updated successfully.');
     }
 
+    public function destroy(Request $request, Rider $rider)
+    {
+        $request->validate(['current_password' => ['required', 'string', 'current_password:web']]);
+
+        DB::transaction(function () use ($rider, $request) {
+            $rider = Rider::whereKey($rider->id)->lockForUpdate()->firstOrFail();
+            if ($rider->orders()->active()->exists()) {
+                throw ValidationException::withMessages([
+                    'deletion' => 'Reassign, complete, or cancel this rider’s open orders before deleting the rider.',
+                ]);
+            }
+
+            $rider->changeDutyStatus('inactive', $request->user()->id);
+            $rider->user->tokens()->delete();
+            $rider->delete();
+        });
+
+        return $request->expectsJson()
+            ? response()->noContent()
+            : redirect()->route('admin.riders.index')->with('success', 'Rider deleted. Order and collection history is still available.');
+    }
+
     public function toggleStatus(Rider $rider)
     {
         $newStatus = $rider->status === 'active' ? 'inactive' : 'active';
@@ -179,9 +202,6 @@ class RiderController extends Controller
         return back()->with('success', "Rider status changed to {$newStatus}.");
     }
 
-    /**
-     * Rider delivery + COD cash history (day & month wise)
-     */
     private function unsettledPaidOrders(Rider $rider)
     {
         return $rider->orders()
@@ -195,103 +215,135 @@ class RiderController extends Controller
      */
     public function settleCash(Request $request, Rider $rider)
     {
-        $rider->loadMissing('user');
-
         if (!\Illuminate\Support\Facades\Schema::hasTable('cash_settlements')) {
             return back()->with('error', 'cash_settlements table missing. Run: php artisan migrate');
         }
 
-        // COD pending cash with rider
-        $pendingCod = Order::where('assigned_rider_id', $rider->id)
-            ->where('payment_type', Order::PAYMENT_COD)
-            ->where(function ($q) {
-                $q->where('cod_collected', true)->orWhere('status', Order::STATUS_COMPLETED);
-            })
-            ->where(function ($q) {
-                $q->where('cod_settled', false)->orWhereNull('cod_settled');
-            })
-            ->with('items')
-            ->get();
+        return DB::transaction(function () use ($rider) {
+            $rider = Rider::withTrashed()->whereKey($rider->id)->lockForUpdate()->firstOrFail();
+            $rider->load('user');
 
-        // Clear/paid completed not yet closed in settlement cycle
-        $pendingClear = $this->unsettledPaidOrders($rider)->with('items')->get();
+            // COD pending cash with rider
+            $pendingCod = Order::where('assigned_rider_id', $rider->id)
+                ->where('payment_type', Order::PAYMENT_COD)
+                ->where(function ($q) {
+                    $q->where('cod_collected', true)->orWhere('status', Order::STATUS_COMPLETED);
+                })
+                ->where(function ($q) {
+                    $q->where('cod_settled', false)->orWhereNull('cod_settled');
+                })
+                ->lockForUpdate()
+                ->get();
 
-        if ($pendingCod->isEmpty() && $pendingClear->isEmpty()) {
-            return back()->with('error', 'No pending COD/paid orders to settle for this rider.');
-        }
+            // Clear/paid completed not yet closed in settlement cycle
+            $pendingClear = $this->unsettledPaidOrders($rider)->lockForUpdate()->get();
 
-        $codAmount = round((float) $pendingCod->sum(fn (Order $order) => $order->codDueAmount()), 2);
-        $codOrders = $pendingCod->count();
-        $codItems = (int) \App\Models\OrderItem::whereIn('order_id', $pendingCod->pluck('id'))->sum('quantity');
-        if ($codItems === 0 && $pendingCod->isNotEmpty()) {
-            $codItems = (int) $pendingCod->sum(fn ($o) => (int) ($o->items_quantity ?? 0));
-        }
-        $clearOrders = $pendingClear->count();
-        $clearItems = (int) \App\Models\OrderItem::whereIn('order_id', $pendingClear->pluck('id'))->sum('quantity');
-        if ($clearItems === 0 && $pendingClear->isNotEmpty()) {
-            $clearItems = (int) $pendingClear->sum(fn ($o) => (int) ($o->items_quantity ?? 0));
-        }
-        $orderIds = $pendingCod->pluck('id')->values()->all();
-        $clearIds = $pendingClear->pluck('id')->values()->all();
-        $currency = optional($pendingCod->first() ?? $pendingClear->first())->currency ?? 'SAR';
-        $riderName = optional($rider->user)->name ?? ('Rider #' . $rider->id);
-        $adminId = auth()->id();
+            if ($pendingCod->isEmpty() && $pendingClear->isEmpty()) {
+                return back()->with('error', 'No pending COD/paid orders to settle for this rider.');
+            }
 
-        try {
-            DB::transaction(function () use (
-                $pendingCod, $pendingClear, $rider, $codAmount, $codOrders, $codItems,
-                $clearOrders, $clearItems, $orderIds, $clearIds, $currency, $riderName, $adminId
-            ) {
-                foreach ($pendingCod as $order) {
-                    $order->update([
-                        'cod_collected'    => true,
-                        'cod_collected_at' => $order->cod_collected_at ?? now(),
-                        'cod_settled'      => true,
-                        'cod_settled_at'   => now(),
-                        'cod_settled_by'   => $adminId,
+            $codAmount = round((float) $pendingCod->sum(fn (Order $order) => $order->codDueAmount()), 2);
+            $codOrders = $pendingCod->count();
+            $codItems = (int) \App\Models\OrderItem::whereIn('order_id', $pendingCod->pluck('id'))->sum('quantity');
+            if ($codItems === 0 && $pendingCod->isNotEmpty()) {
+                $codItems = (int) $pendingCod->sum(fn ($o) => (int) ($o->items_quantity ?? 0));
+            }
+            $clearOrders = $pendingClear->count();
+            $clearItems = (int) \App\Models\OrderItem::whereIn('order_id', $pendingClear->pluck('id'))->sum('quantity');
+            if ($clearItems === 0 && $pendingClear->isNotEmpty()) {
+                $clearItems = (int) $pendingClear->sum(fn ($o) => (int) ($o->items_quantity ?? 0));
+            }
+            $orderIds = $pendingCod->pluck('id')->values()->all();
+            $clearIds = $pendingClear->pluck('id')->values()->all();
+            $currency = optional($pendingCod->first() ?? $pendingClear->first())->currency ?? 'SAR';
+            $riderName = optional($rider->user)->name ?? ('Rider #' . $rider->id);
+            $adminId = auth()->id();
+
+            try {
+                DB::transaction(function () use (
+                    $pendingCod, $pendingClear, $rider, $codAmount, $codOrders, $codItems,
+                    $clearOrders, $clearItems, $orderIds, $clearIds, $currency, $riderName, $adminId
+                ) {
+                    foreach ($pendingCod as $order) {
+                        $order->update([
+                            'cod_collected'    => true,
+                            'cod_collected_at' => $order->cod_collected_at ?? now(),
+                            'cod_settled'      => true,
+                            'cod_settled_at'   => now(),
+                            'cod_settled_by'   => $adminId,
+                        ]);
+                    }
+                    foreach ($pendingClear as $order) {
+                        $order->update([
+                            'cod_settled'    => true,
+                            'cod_settled_at' => now(),
+                            'cod_settled_by' => $adminId,
+                        ]);
+                    }
+
+                    CashSettlement::create([
+                        'rider_id'            => $rider->id,
+                        'collected_by'        => $adminId,
+                        'amount'              => $codAmount,
+                        'currency'            => $currency,
+                        'orders_count'        => $codOrders + $clearOrders,
+                        'items_count'         => $codItems + $clearItems,
+                        'cod_orders_count'    => $codOrders,
+                        'cod_items_count'     => $codItems,
+                        'clear_orders_count'  => $clearOrders,
+                        'clear_items_count'   => $clearItems,
+                        'order_ids'           => $orderIds,
+                        'clear_order_ids'     => $clearIds,
+                        'notes'               => 'Collection from ' . $riderName .
+                            " | COD: {$codOrders} orders / {$codItems} items ({$currency} {$codAmount})" .
+                            " | Paid: {$clearOrders} orders / {$clearItems} items",
                     ]);
-                }
-                foreach ($pendingClear as $order) {
-                    $order->update([
-                        'cod_settled'    => true,
-                        'cod_settled_at' => now(),
-                        'cod_settled_by' => $adminId,
-                    ]);
-                }
+                });
+            } catch (\Throwable $e) {
+                return back()->with('error', 'Cash settlement failed: ' . $e->getMessage());
+            }
 
-                CashSettlement::create([
-                    'rider_id'            => $rider->id,
-                    'collected_by'        => $adminId,
-                    'amount'              => $codAmount,
-                    'currency'            => $currency,
-                    'orders_count'        => $codOrders + $clearOrders,
-                    'items_count'         => $codItems + $clearItems,
-                    'cod_orders_count'    => $codOrders,
-                    'cod_items_count'     => $codItems,
-                    'clear_orders_count'  => $clearOrders,
-                    'clear_items_count'   => $clearItems,
-                    'order_ids'           => $orderIds,
-                    'clear_order_ids'     => $clearIds,
-                    'notes'               => 'Collection from ' . $riderName .
-                        " | COD: {$codOrders} orders / {$codItems} items ({$currency} {$codAmount})" .
-                        " | Paid: {$clearOrders} orders / {$clearItems} items",
-                ]);
-            });
-        } catch (\Throwable $e) {
-            return back()->with('error', 'Cash settlement failed: ' . $e->getMessage());
-        }
-
-        return back()->with(
-            'success',
-            "Settled {$riderName}: COD {$currency} " . number_format($codAmount, 2) .
-            " ({$codOrders} orders, {$codItems} items) + Paid {$clearOrders} orders, {$clearItems} items. Rider pending is now 0."
-        );
+            return back()->with(
+                'success',
+                "Settled {$riderName}: COD {$currency} " . number_format($codAmount, 2) .
+                " ({$codOrders} orders, {$codItems} items) + Paid {$clearOrders} orders, {$clearItems} items. Rider pending is now 0."
+            );
+        });
     }
 
 
-    /**
-     * All COD cash collections history (admin permanent record)
-     */
+    public function destroySettlement(Request $request, CashSettlement $settlement)
+    {
+        $request->validate(['current_password' => ['required', 'string', 'current_password:web']]);
+
+        DB::transaction(function () use ($settlement, $request) {
+            Rider::withTrashed()->whereKey($settlement->rider_id)->lockForUpdate()->firstOrFail();
+            $settlement = CashSettlement::whereKey($settlement->id)->lockForUpdate()->firstOrFail();
+            $orderIds = array_unique(array_merge($settlement->order_ids ?? [], $settlement->clear_order_ids ?? []));
+
+            $orders = Order::whereIn('id', $orderIds)->where('assigned_rider_id', $settlement->rider_id)
+                ->lockForUpdate()->get();
+            foreach ($orders as $order) {
+                if (CashSettlement::whereKeyNot($settlement->id)->containingOrder($order->id)->exists()) {
+                    continue;
+                }
+                $order->update([
+                    'cod_settled' => false,
+                    'cod_settled_at' => null,
+                    'cod_settled_by' => null,
+                ]);
+            }
+
+            $settlement->delete();
+            RiderActivityLog::record($settlement->rider_id, 'settlement_deleted',
+                "Deleted settlement #{$settlement->id}", null, null, $request->user()->id);
+        });
+
+        return $request->expectsJson()
+            ? response()->noContent()
+            : back()->with('success', 'Collection deleted. Its orders are open for settlement again.');
+    }
+
     public function settlements(Request $request)
     {
         $query = CashSettlement::with(['rider.user', 'collector'])->latest();

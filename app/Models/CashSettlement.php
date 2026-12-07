@@ -2,11 +2,15 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class CashSettlement extends Model
 {
+    use SoftDeletes;
+
     protected $fillable = [
         'rider_id',
         'collected_by',
@@ -31,7 +35,15 @@ class CashSettlement extends Model
 
     public function rider(): BelongsTo
     {
-        return $this->belongsTo(Rider::class);
+        return $this->belongsTo(Rider::class)->withTrashed();
+    }
+
+    public function scopeContainingOrder(Builder $query, int $orderId): Builder
+    {
+        return $query->where(fn ($query) => $query->whereJsonContains('order_ids', $orderId)
+            ->orWhereJsonContains('order_ids', (string) $orderId)
+            ->orWhereJsonContains('clear_order_ids', $orderId)
+            ->orWhereJsonContains('clear_order_ids', (string) $orderId));
     }
 
     public function collector(): BelongsTo

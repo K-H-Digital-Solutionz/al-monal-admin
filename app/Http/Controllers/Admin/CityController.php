@@ -54,10 +54,12 @@ class CityController extends Controller
         return redirect()->route('admin.cities.index')->with('success', 'City updated.');
     }
 
-    public function destroy(City $city)
+    public function destroy(Request $request, City $city)
     {
         $city->delete();
-        return redirect()->route('admin.cities.index')->with('success', 'City deleted.');
+        return $request->expectsJson()
+            ? response()->noContent()
+            : redirect()->route('admin.cities.index')->with('success', 'City deleted.');
     }
 
     public function toggle(City $city)

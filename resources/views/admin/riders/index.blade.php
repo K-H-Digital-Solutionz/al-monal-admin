@@ -105,6 +105,11 @@
                                                     {{ $rider->isActive() ? 'Set inactive' : 'Set active' }}
                                                 </button>
                                             </form>
+                                            <x-admin.protected-delete :action="route('admin.riders.destroy', $rider)"
+                                                :title="'Delete rider ' . $rider->user->name . '?'"
+                                                description="This removes the rider from dispatch and signs them out. Their completed orders and collections stay in history.">
+                                                Delete rider
+                                            </x-admin.protected-delete>
                                         @endif
                                     </div>
                                 </details>
