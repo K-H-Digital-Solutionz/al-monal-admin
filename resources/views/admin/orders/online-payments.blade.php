@@ -118,15 +118,7 @@
                         </td>
                         @if(auth()->user()->hasPermission('orders.manage'))
                             <td>
-                                @if($order->canRemoveOnlinePayment())
-                                    <x-admin.protected-delete :action="route('admin.payments.online.destroy', $order)"
-                                        :title="'Delete online payment for order #' . $order->id . '?'"
-                                        description="The online amount and slip will be removed. Any unpaid amount becomes cash due. This action does not send a refund.">
-                                        Delete
-                                    </x-admin.protected-delete>
-                                @else
-                                    <span class="text-muted">—</span>
-                                @endif
+                                <x-admin.delete-online-payment :order="$order">Delete</x-admin.delete-online-payment>
                             </td>
                         @endif
                     </tr>

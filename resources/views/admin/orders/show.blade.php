@@ -207,13 +207,11 @@
                     @endif
                 @endif
 
-                @if(auth()->user()->hasPermission('orders.manage') && $order->hasRecordedOnlinePayment() && $order->canRemoveOnlinePayment())
+                @if($order->online_payment_removed_at)
+                    <div class="small text-muted mt-2">Online payment entry removed {{ $order->online_payment_removed_at->format('d M Y, H:i') }}.</div>
+                @elseif(auth()->user()->hasPermission('orders.manage') && $order->hasRecordedOnlinePayment())
                     <div class="mt-3">
-                        <x-admin.protected-delete :action="route('admin.payments.online.destroy', $order)"
-                            :title="'Delete online payment for order #' . $order->id . '?'"
-                            description="The online amount and slip will be removed. Any unpaid amount becomes cash due. This action does not send a refund.">
-                            Delete online payment
-                        </x-admin.protected-delete>
+                        <x-admin.delete-online-payment :order="$order">Delete online payment</x-admin.delete-online-payment>
                     </div>
                 @endif
 

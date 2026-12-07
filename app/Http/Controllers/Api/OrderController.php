@@ -613,6 +613,7 @@ class OrderController extends Controller
                     $update['cod_settled_by'] = null;
                     $update['payment_slip_path'] = $path;
                     $update['payment_marked_online_at'] = now();
+                    $update['online_payment_removed_at'] = null;
                     $extraNote = "\nEXTRA +" . $currency . ' ' . number_format($extra, 2) . ' → online + slip';
                 }
             } elseif ($extra > 0) {
@@ -751,6 +752,7 @@ class OrderController extends Controller
                 'cod_settled_by' => null,
                 'payment_slip_path' => $path,
                 'payment_marked_online_at' => now(),
+                'online_payment_removed_at' => null,
             ]);
 
             OrderStatusHistory::create([

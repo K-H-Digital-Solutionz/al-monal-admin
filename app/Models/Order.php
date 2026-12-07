@@ -27,6 +27,7 @@ class Order extends Model
         'cod_collected_at',
         'cod_collected_by',
         'payment_marked_online_at',
+        'online_payment_removed_at',
         'payment_slip_path',
         'cod_settled_by',
         'cod_settled_at',
@@ -60,6 +61,7 @@ class Order extends Model
         'cod_settled'      => 'boolean',
         'cod_settled_at'   => 'datetime',
         'payment_marked_online_at' => 'datetime',
+        'online_payment_removed_at' => 'datetime',
         'assigned_at'      => 'datetime',
         'picked_up_at'     => 'datetime',
         'delivered_at'     => 'datetime',
@@ -185,7 +187,7 @@ class Order extends Model
             || ((float) $this->prepaid_amount > 0 && ($this->payment_marked_online_at || $this->payment_slip_path));
     }
 
-    public function canRemoveOnlinePayment(): bool
+    public function canResetOnlinePaymentToCash(): bool
     {
         return !in_array($this->status, [self::STATUS_DELIVERY, self::STATUS_COMPLETED], true)
             && ($this->payment_type !== self::PAYMENT_COD || !$this->cod_collected);

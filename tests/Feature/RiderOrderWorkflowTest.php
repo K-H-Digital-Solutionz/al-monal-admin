@@ -389,16 +389,64 @@ class RiderOrderWorkflowTest extends TestCase
         $this->actingAs($this->admin, 'web');
         $this->deleteJson($url, ['current_password' => 'wrong'])
             ->assertUnprocessable()->assertJsonValidationErrors('current_password');
-        $order->update(['status' => Order::STATUS_DELIVERY]);
-        $this->deleteJson($url, ['current_password' => 'password'])
-            ->assertUnprocessable()->assertJsonValidationErrors('deletion');
-        $order->update(['status' => Order::STATUS_RIDER_ASSIGNED]);
         $this->deleteJson($url, ['current_password' => 'password'])->assertNoContent();
         $this->assertSame(Order::PAYMENT_COD, $order->fresh()->payment_type);
         $this->assertSame(100.0, $order->fresh()->codDueAmount());
         $this->assertSame(Order::STATUS_RIDER_ASSIGNED, $order->fresh()->status);
         Storage::disk('public')->assertMissing($path);
         $this->get(route('admin.payments.online'))->assertOk()->assertDontSee($order->customer_name);
+    }
+
+    public function test_completed_payments_can_be_removed_without_rewriting_delivery_or_cash_settlement(): void
+    {
+        Storage::fake('public');
+        $full = $this->order($this->city, $this->rider);
+        $split = $this->order($this->city, $this->rider);
+        foreach ([$full, $split] as $order) {
+            $order->update([
+                'status' => Order::STATUS_COMPLETED,
+                'completed_at' => now(),
+                'cod_collected' => true,
+                'payment_marked_online_at' => now(),
+                'payment_slip_path' => "payment_slips/{$order->id}.jpg",
+            ]);
+            Storage::disk('public')->put($order->payment_slip_path, 'test');
+        }
+        $full->update(['payment_type' => Order::PAYMENT_CLEAR, 'prepaid_amount' => 100]);
+        $split->update(['prepaid_amount' => 40]);
+
+        $this->actingAs($this->admin, 'web')
+            ->post(route('admin.riders.settle', $this->rider))->assertSessionHas('success');
+        $this->get(route('admin.payments.online'))
+            ->assertOk()->assertSee(route('admin.payments.online.destroy', $full))
+            ->assertSee(route('admin.payments.online.destroy', $split));
+
+        foreach ([$full, $split] as $order) {
+            $url = route('admin.payments.online.destroy', $order);
+            $this->deleteJson($url, ['current_password' => 'wrong'])
+                ->assertUnprocessable()->assertJsonValidationErrors('current_password');
+            $this->deleteJson($url, ['current_password' => 'password'])->assertNoContent();
+            $this->deleteJson($url, ['current_password' => 'password'])->assertNotFound();
+
+            $after = $order->fresh();
+            $this->assertNotNull($after->online_payment_removed_at);
+            $this->assertSame(Order::STATUS_COMPLETED, $after->status);
+            $this->assertSame($order->payment_type, $after->payment_type);
+            $this->assertEquals($order->prepaid_amount, $after->prepaid_amount);
+            $this->assertTrue($after->cod_settled);
+            Storage::disk('public')->assertMissing($order->payment_slip_path);
+            $this->get(route('admin.orders.show', $order))->assertOk()
+                ->assertSee('Online payment entry removed');
+        }
+
+        $this->get(route('admin.payments.online'))->assertOk()
+            ->assertSee('No online payments match your filters.');
+        $this->assertDatabaseHas('cash_settlements', [
+            'rider_id' => $this->rider->id,
+            'amount' => 60,
+            'cod_orders_count' => 1,
+            'clear_orders_count' => 1,
+        ]);
     }
 
     private function order(City $city, ?Rider $rider = null): Order

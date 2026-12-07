@@ -107,7 +107,7 @@ class OrderController extends Controller
         $search = trim($filters['q'] ?? '');
         $method = $filters['method'] ?? null;
 
-        $query = Order::query()->where(function ($query) use ($method) {
+        $query = Order::query()->whereNull('online_payment_removed_at')->where(function ($query) use ($method) {
             if ($method !== 'split') {
                 $query->where('payment_type', Order::PAYMENT_CLEAR);
             }
@@ -587,6 +587,7 @@ class OrderController extends Controller
                 if ($order->payment_type !== Order::PAYMENT_CLEAR) {
                     $data['prepaid_amount'] = $total;
                     $data['payment_marked_online_at'] = now();
+                    $data['online_payment_removed_at'] = null;
                     $data['cod_collected_at'] = now();
                     $data['cod_settled'] = false;
                     $data['cod_settled_at'] = null;
@@ -657,32 +658,36 @@ class OrderController extends Controller
 
         $slip = DB::transaction(function () use ($order, $request) {
             $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
-            abort_unless($order->hasRecordedOnlinePayment(), 404);
-
-            $this->ensureOrderIsNotInSettlement($order);
-            if (!$order->canRemoveOnlinePayment()) {
-                throw ValidationException::withMessages([
-                    'deletion' => 'This payment is linked to a delivered order or collected cash. Correct the order and cash records before deleting the payment.',
-                ]);
-            }
+            abort_unless($order->hasRecordedOnlinePayment() && !$order->online_payment_removed_at, 404);
 
             $slip = $order->payment_slip_path;
-            $order->update([
-                'payment_type' => Order::PAYMENT_COD,
-                'prepaid_amount' => 0,
-                'payment_slip_path' => null,
-                'payment_marked_online_at' => null,
-                'cod_collected' => false,
-                'cod_collected_at' => null,
-                'cod_collected_by' => null,
-                'cod_settled' => false,
-                'cod_settled_at' => null,
-                'cod_settled_by' => null,
-            ]);
+            if ($order->canResetOnlinePaymentToCash()) {
+                $this->ensureOrderIsNotInSettlement($order);
+                $order->update([
+                    'payment_type' => Order::PAYMENT_COD,
+                    'prepaid_amount' => 0,
+                    'payment_slip_path' => null,
+                    'payment_marked_online_at' => null,
+                    'cod_collected' => false,
+                    'cod_collected_at' => null,
+                    'cod_collected_by' => null,
+                    'cod_settled' => false,
+                    'cod_settled_at' => null,
+                    'cod_settled_by' => null,
+                ]);
+                $notes = 'Admin removed the online payment and reset the order to cash due.';
+            } else {
+                // Retain the values a delivery or cash settlement already used.
+                $order->update([
+                    'online_payment_removed_at' => now(),
+                    'payment_slip_path' => null,
+                ]);
+                $notes = 'Admin removed the online payment from the Online Payments register. The original order and cash totals were preserved.';
+            }
             $order->statusHistories()->create([
                 'status' => $order->status,
                 'changed_by' => $request->user()->id,
-                'notes' => 'Admin removed the online payment entry.',
+                'notes' => $notes,
             ]);
 
             return $slip;
