@@ -4,8 +4,10 @@
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h2 class="mb-0">Activity log — {{ $rider->user->name ?? ('Rider #'.$rider->id) }}</h2>
     <div class="d-flex gap-2">
-        <a href="{{ route('admin.riders.locationLogs', $rider) }}" class="btn btn-outline-dark btn-sm">Location log</a>
-        <a href="{{ route('admin.riders.edit', $rider) }}" class="btn btn-outline-secondary btn-sm">Back</a>
+        @if(auth()->user()->hasPermission('riders.location'))
+        <a href="{{ route('admin.riders.locationLogs', ['rider' => $rider] + \App\Support\AdminNavigation::context()) }}" class="btn btn-outline-dark btn-sm">Location log</a>
+        @endif
+        <a href="{{ \App\Support\AdminNavigation::back(route('admin.riders.index')) }}" class="btn btn-outline-secondary btn-sm">Back</a>
     </div>
 </div>
 <div class="card border-0 shadow-sm">
@@ -29,7 +31,11 @@
                     <td class="small text-muted">{{ $log->details ?? '—' }}</td>
                     <td>
                         @if($log->order_id)
-                            <a href="{{ route('admin.orders.show', $log->order_id) }}">#{{ $log->order_id }}</a>
+                                @if(auth()->user()->hasPermission('orders.view'))
+                                <a href="{{ \App\Support\AdminNavigation::link('admin.orders.show', ['order' => $log->order_id]) }}">#{{ $log->order_id }}</a>
+                            @else
+                                #{{ $log->order_id }}
+                                @endif
                         @else
                             —
                         @endif

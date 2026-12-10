@@ -4,8 +4,10 @@
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h2 class="mb-0">Location log — {{ $rider->user->name ?? ('Rider #'.$rider->id) }}</h2>
     <div class="d-flex gap-2">
-        <a href="{{ route('admin.riders.activityLogs', $rider) }}" class="btn btn-outline-dark btn-sm">Activity log</a>
-        <a href="{{ route('admin.riders.edit', $rider) }}" class="btn btn-outline-secondary btn-sm">Back</a>
+        @if(auth()->user()->hasPermission('riders.activity'))
+        <a href="{{ route('admin.riders.activityLogs', ['rider' => $rider] + \App\Support\AdminNavigation::context()) }}" class="btn btn-outline-dark btn-sm">Activity log</a>
+        @endif
+        <a href="{{ \App\Support\AdminNavigation::back(route('admin.riders.index')) }}" class="btn btn-outline-secondary btn-sm">Back</a>
     </div>
 </div>
 <div class="card border-0 shadow-sm">

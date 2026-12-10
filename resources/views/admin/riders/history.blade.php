@@ -16,13 +16,14 @@
         <div class="text-muted small">{{ $rider->user->email }} · {{ $rider->user->phone ?? '—' }}</div>
     </div>
     <div class="d-flex gap-2">
-        @if(!$rider->trashed() && auth()->user()->hasPermission('riders.manage'))
-            <a href="{{ route('admin.riders.edit', $rider) }}" class="btn btn-outline-primary btn-sm">Edit</a>
+        @if(!$rider->trashed() && auth()->user()->hasPermission('riders.edit'))
+            <a href="{{ \App\Support\AdminNavigation::link('admin.riders.edit', ['rider' => $rider]) }}" class="btn btn-outline-primary btn-sm">Edit</a>
         @endif
-        <a href="{{ route('admin.riders.index') }}" class="btn btn-outline-secondary btn-sm">Back</a>
+        <a href="{{ \App\Support\AdminNavigation::back(route(auth()->user()->hasPermission('riders.history') ? 'admin.riders.index' : 'admin.riders.settlements')) }}" class="btn btn-outline-secondary btn-sm">Back</a>
     </div>
 </div>
 
+@if(auth()->user()->hasPermission('riders.history'))
 {{-- Month filter --}}
 <form method="GET" class="card mb-4">
     <div class="card-body d-flex flex-wrap gap-2 align-items-end">
@@ -37,7 +38,7 @@
         </div>
         <button type="submit" class="btn btn-dark btn-sm">Apply</button>
         @if($month)
-            <a href="{{ route('admin.riders.history', $rider) }}" class="btn btn-outline-secondary btn-sm">Clear</a>
+            <a href="{{ route('admin.riders.history', ['rider' => $rider] + \App\Support\AdminNavigation::context()) }}" class="btn btn-outline-secondary btn-sm">Clear</a>
         @endif
     </div>
 </form>
@@ -87,6 +88,9 @@
 
 
 <form method="GET" action="{{ route('admin.riders.history', $rider) }}" class="card border-0 shadow-sm mb-3">
+    @if($returnUrl = \App\Support\AdminNavigation::context()['back'] ?? null)
+        <input type="hidden" name="back" value="{{ $returnUrl }}">
+    @endif
     <div class="card-body row g-2 align-items-end">
         <div class="col-md-2">
             <label class="form-label">Payment</label>
@@ -117,7 +121,7 @@
             <button class="btn btn-dark w-100">Filter</button>
         </div>
         <div class="col-md-2">
-            <a href="{{ route('admin.riders.history', $rider) }}" class="btn btn-outline-secondary w-100">Reset</a>
+            <a href="{{ route('admin.riders.history', ['rider' => $rider] + \App\Support\AdminNavigation::context()) }}" class="btn btn-outline-secondary w-100">Reset</a>
         </div>
     </div>
 </form>
@@ -138,18 +142,19 @@
         </div>
         <div class="col-md-4">
             <div class="text-muted small">Live location</div>
-            @if($rider->last_lat && $rider->last_lng)
+                @if(auth()->user()->hasPermission('riders.location') && $rider->last_lat && $rider->last_lng)
                 <a href="https://www.google.com/maps?q={{ $rider->last_lat }},{{ $rider->last_lng }}" target="_blank">
                     {{ number_format((float)$rider->last_lat, 5) }}, {{ number_format((float)$rider->last_lng, 5) }}
                 </a>
                 <div class="small text-muted">{{ optional($rider->location_updated_at)->diffForHumans() }}</div>
             @else
                 <span class="text-muted">No GPS</span>
-            @endif
+                @endif
         </div>
     </div>
 </div>
-@if(($cashToCollect > 0 || $pendingPaidCount > 0) && (auth()->user()->hasPermission('riders.settle') || auth()->user()->hasPermission('riders.manage')))
+@endif
+@if(($cashToCollect > 0 || $pendingPaidCount > 0) && auth()->user()->hasPermission('cod.view'))
 <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
     <div>
         @if($cashToCollect > 0)
@@ -160,6 +165,7 @@
             <div><strong>Online paid orders to close:</strong> {{ $pendingPaidCount }}</div>
         @endif
     </div>
+    @if(auth()->user()->hasPermission('cod.collect'))
     <form method="POST" action="{{ route('admin.riders.settle', $rider) }}"
           onsubmit="return confirm('Settle all pending orders shown above for this rider?');">
         @csrf
@@ -167,9 +173,11 @@
             <x-admin.icon name="cash-stack" /> {{ $cashToCollect > 0 ? 'Collect cash and settle orders' : 'Close online paid orders' }}
         </button>
     </form>
+    @endif
 </div>
 @endif
 
+@if(auth()->user()->hasPermission('riders.history'))
 <div class="row g-4">
     {{-- Month wise --}}
     <div class="col-lg-6">
@@ -190,7 +198,7 @@
                             @forelse($byMonth as $row)
                             <tr>
                                 <td class="fw-medium">
-                                    <a href="{{ route('admin.riders.history', ['rider' => $rider, 'month' => $row->month]) }}">
+                                    <a href="{{ route('admin.riders.history', ['rider' => $rider, 'month' => $row->month] + \App\Support\AdminNavigation::context()) }}">
                                         {{ \Carbon\Carbon::createFromFormat('Y-m', $row->month)->format('M Y') }}
                                     </a>
                                 </td>
@@ -297,7 +305,9 @@
                         </td>
                         <td class="small text-muted">{{ optional($order->completed_at ?? $order->updated_at)->format('d M Y H:i') }}</td>
                         <td>
-                            <a href="{{ route('admin.orders.show', $order) }}" class="btn btn-sm btn-outline-secondary">View</a>
+                                @if(auth()->user()->hasPermission('orders.view'))
+                                <a href="{{ \App\Support\AdminNavigation::link('admin.orders.show', ['order' => $order]) }}" class="btn btn-sm btn-outline-secondary">View</a>
+                                @endif
                         </td>
                     </tr>
                     @empty
@@ -311,19 +321,22 @@
 </div>
 
 
+@endif
+
+@if(auth()->user()->hasPermission('cod.view'))
 {{-- Permanent COD collection history for this rider --}}
 <div class="card border-0 shadow-sm mt-4">
     <div class="card-body">
-        @php $canSettle = auth()->user()->hasPermission('riders.settle') || auth()->user()->hasPermission('riders.manage'); @endphp
+        @php $canDeleteCollection = auth()->user()->hasPermission('cod.delete'); @endphp
         <div class="d-flex justify-content-between align-items-center mb-3">
             <h5 class="mb-0">COD collections from this rider</h5>
-            @if($canSettle)
+                @if(auth()->user()->hasPermission('cod.view'))
                 <a href="{{ route('admin.riders.settlements', ['rider_id' => $rider->id]) }}" class="btn btn-sm btn-outline-dark">All collections</a>
-            @endif
+                @endif
         </div>
         @if(isset($settlements) && $settlements->count())
             <div class="table-responsive">
-                <table class="table table-sm align-middle mb-0">
+                <table class="table table-sm table-hover align-middle mb-0">
                     <thead class="table-light">
                         <tr>
                             <th>Date</th>
@@ -332,7 +345,7 @@
                             <th>Items</th>
                             <th>Order IDs</th>
                             <th>By</th>
-                            @if($canSettle)<th>Actions</th>@endif
+                            @if($canDeleteCollection)<th>Actions</th>@endif
                         </tr>
                     </thead>
                     <tbody>
@@ -344,11 +357,16 @@
                             <td>{{ $s->items_count }}</td>
                             <td class="small">
                                 @foreach(array_merge($s->order_ids ?? [], $s->clear_order_ids ?? []) as $oid)
-                                    <a href="{{ route('admin.orders.show', $oid) }}">#{{ $oid }}</a>@if(!$loop->last), @endif
+                                        @if(auth()->user()->hasPermission('orders.view'))
+                                        <a href="{{ \App\Support\AdminNavigation::link('admin.orders.show', ['order' => $oid]) }}">#{{ $oid }}</a>
+                                    @else
+                                        #{{ $oid }}
+                                        @endif
+                                    @if(!$loop->last), @endif
                                 @endforeach
                             </td>
                             <td>{{ $s->collector->name ?? '—' }}</td>
-                            @if($canSettle)
+                            @if($canDeleteCollection)
                                 <td>
                                     <x-admin.protected-delete :action="route('admin.riders.settlements.destroy', $s)"
                                         :title="'Delete collection #' . $s->id . '?'"
@@ -367,5 +385,7 @@
         @endif
     </div>
 </div>
+
+@endif
 
 @endsection
