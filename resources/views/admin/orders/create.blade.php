@@ -46,7 +46,7 @@
         <h1>Create order</h1>
         <p class="text-muted mb-0">Add the customer, items, payment, and delivery details.</p>
     </div>
-    <a href="{{ route('admin.orders.index') }}" class="btn btn-outline-secondary"><x-admin.icon name="arrow-left" class="me-1" /> Orders</a>
+    <a href="{{ \App\Support\AdminNavigation::back(route('admin.orders.index')) }}" class="btn btn-outline-secondary"><x-admin.icon name="arrow-left" class="me-1" /> Back</a>
 </div>
 
 @if($errors->any())
@@ -55,7 +55,7 @@
 </div>
 @endif
 
-<form method="POST" action="{{ route('admin.orders.store') }}" id="orderForm" enctype="multipart/form-data">
+<form method="POST" action="{{ route('admin.orders.store', \App\Support\AdminNavigation::context()) }}" id="orderForm" enctype="multipart/form-data">
     @csrf
 
 @php
@@ -202,6 +202,7 @@
                 </select>
             </div>
 
+            @if(auth()->user()->hasPermission('orders.assign'))
             <div class="mb-3">
                 <label for="assignedRider" class="form-label">Assign Rider <span class="text-muted">(optional)</span></label>
                 <select name="rider_id" id="assignedRider" class="form-select">
@@ -215,6 +216,8 @@
                 </select>
                 <div class="form-text">Only riders approved for the selected city are listed.</div>
             </div>
+
+            @endif
 
             <div class="mb-3 position-relative">
                 <label class="form-label">Search place</label>
@@ -267,7 +270,7 @@
         <button type="submit" class="btn btn-primary order-2" id="btnCreateOrder">
             <x-admin.icon name="check-lg" /> Create Order
         </button>
-        <a href="{{ route('admin.orders.index') }}" class="btn btn-outline-secondary">Cancel</a>
+        <a href="{{ \App\Support\AdminNavigation::back(route('admin.orders.index')) }}" class="btn btn-outline-secondary">Cancel</a>
     </div>
 </form>
 @endsection
@@ -399,6 +402,7 @@ document.getElementById('orderForm')?.addEventListener('submit', function (e) {
 
     const destinationCity = document.querySelector('[name="city_id"]');
     const riderPicker = document.getElementById('assignedRider');
+    if (!riderPicker) return;
     const riderOptions = Array.from(riderPicker.options).slice(1);
 
     function filterRiders() {

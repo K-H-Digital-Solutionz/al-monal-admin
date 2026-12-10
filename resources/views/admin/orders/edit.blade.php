@@ -43,7 +43,7 @@
 @section('content')
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h2 class="mb-0">Edit Order #{{ $order->id }}</h2>
-    <a href="{{ route('admin.orders.index') }}" class="btn btn-outline-secondary">Back</a>
+    <a href="{{ \App\Support\AdminNavigation::back(route('admin.orders.show', $order)) }}" class="btn btn-outline-secondary">Back</a>
 </div>
 
 @if($errors->any())
@@ -52,7 +52,7 @@
 </div>
 @endif
 
-<form method="POST" action="{{ route('admin.orders.update', $order) }}" id="orderForm">
+<form method="POST" action="{{ route('admin.orders.update', ['order' => $order] + \App\Support\AdminNavigation::context()) }}" id="orderForm">
     @csrf
 
 @php
@@ -165,17 +165,20 @@
                         <strong>Clear</strong> <span class="text-muted">— already paid</span>
                     </label>
                 </div>
+                @if($order->payment_type !== \App\Models\Order::PAYMENT_CLEAR || auth()->user()->hasPermission('payments.delete'))
                 <div class="form-check">
                     <input class="form-check-input" type="radio" name="payment_type" id="payCod" value="cod" {{ old('payment_type', $order->payment_type ?? 'cod') === 'cod' ? 'checked' : '' }}>
                     <label class="form-check-label" for="payCod">
                         <strong>COD</strong> <span class="text-muted">— collect on delivery</span>
                     </label>
                 </div>
+                @endif
             </div>
         </div>
     </div>
 
 
+    @if(auth()->user()->hasPermission('orders.status'))
     <div class="card mb-3">
         <div class="card-body">
             <h5 class="mb-3">Status</h5>
@@ -188,6 +191,8 @@
             <p class="small text-muted mt-2 mb-0">Change carefully — rider app follows this status.</p>
         </div>
     </div>
+
+    @endif
 
         {{-- Pickup fixed (section hidden temporarily) --}}
     <input type="hidden" name="pickup_address" id="pickup_address" value="{{ old('pickup_address', $order->pickup_address ?? 'Al Monal Perfume, 8036 Al Imam Turki Ibn Abd Allah Ibn Muhammad, Umm Salim, 4798, RBGH4798, Riyadh 12744, Saudi Arabia') }}">
@@ -256,9 +261,10 @@
         <button type="submit" class="btn btn-dark px-4">
             <x-admin.icon name="check-lg" /> Update Order
         </button>
-        <a href="{{ route('admin.orders.show', $order) }}" class="btn btn-outline-secondary">Cancel</a>
+        <a href="{{ \App\Support\AdminNavigation::back(route('admin.orders.show', $order)) }}" class="btn btn-outline-secondary">Cancel</a>
     </div>
 </form>
+@if(auth()->user()->hasPermission('orders.delete'))
 <form method="POST" action="{{ route('admin.orders.destroy', $order) }}" class="mb-5" onsubmit="return confirm('Delete Order #{{ $order->id }}? This cannot be undone.');">
     @csrf
     @method('DELETE')
@@ -266,6 +272,7 @@
         <x-admin.icon name="trash" /> Delete this order
     </button>
 </form>
+@endif
 @endsection
 
 @push('scripts')
