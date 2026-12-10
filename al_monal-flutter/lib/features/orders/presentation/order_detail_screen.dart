@@ -694,6 +694,13 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       appBar: AppBar(
         backgroundColor: AppColors.navy,
         title: Text('Order #${widget.orderId}'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh order',
+            onPressed: _loading || _actionLoading ? null : () => _load(),
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
       ),
       body: Center(
         child: ConstrainedBox(

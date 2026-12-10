@@ -11,6 +11,7 @@ import '../../../data/models/order_model.dart';
 import '../../auth/application/auth_provider.dart';
 import '../../profile/presentation/rider_profile_button.dart';
 import '../data/local_db.dart';
+import 'closed_order_card.dart';
 import 'history_screen.dart';
 import 'order_detail_screen.dart';
 
@@ -268,6 +269,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
+          hoverColor: AppColors.greenBg,
+          focusColor: AppColors.greenBg,
           child: Padding(padding: const EdgeInsets.all(16), child: child),
         ),
       ),
@@ -510,36 +513,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   ),
                 ),
                 if (expanded)
-                  ...day.orders.map((o) => InkWell(
-                        onTap: () => _openOrder(o),
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                          child: Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: AppColors.bg,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Row(
-                              children: [
-                                Text('#${o.id}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    o.status == 'CANCELLED'
-                                        ? '${o.customerName} · Cancelled · ${_paymentSummary(o)}${o.cancelReason == null ? "" : " · ${o.cancelReason}"}'
-                                        : o.prepaidAmount > 0 && o.isCod
-                                            ? '${o.customerName} · Online ${o.money(o.prepaidAmount)} · Cash ${o.money(o.codDue)}'
-                                            : '${o.customerName} · ${_paymentSummary(o)}',
-                                    style: const TextStyle(fontSize: 13),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                const Icon(Icons.chevron_right, size: 18, color: AppColors.textMuted),
-                              ],
-                            ),
-                          ),
+                  ...day.orders.map((order) => Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        child: ClosedOrderCard(
+                          order: order,
+                          onTap: () => _openOrder(order),
                         ),
                       )),
               ],
@@ -585,6 +563,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     );
   }
 
+  void _openHistory() {
+    Navigator.push<void>(context, MaterialPageRoute(builder: (_) => const HistoryScreen()));
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
@@ -614,13 +596,19 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 visualDensity: VisualDensity.compact,
               ),
             ),
-          IconButton(
-            icon: const Icon(Icons.bar_chart_rounded, size: 22),
-            tooltip: 'History',
-            onPressed: () {
-              Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryScreen()));
-            },
-          ),
+          if (MediaQuery.sizeOf(context).width >= 600)
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              icon: const Icon(Icons.receipt_long_outlined),
+              label: const Text('History'),
+              onPressed: _openHistory,
+            )
+          else
+            IconButton(
+              icon: const Icon(Icons.receipt_long_outlined),
+              tooltip: 'History',
+              onPressed: _openHistory,
+            ),
           IconButton(
             icon: const Icon(Icons.logout, size: 20),
             onPressed: _signingOut ? null : () async {
