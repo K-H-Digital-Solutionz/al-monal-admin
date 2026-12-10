@@ -9,18 +9,17 @@
         <p class="text-muted mb-0">Manage rider accounts, duty status, and service cities.</p>
     </div>
     <div class="admin-heading-actions">
-        @if(auth()->user()->hasPermission('reports.view') || auth()->user()->hasPermission('orders.manage'))
+            @if(auth()->user()->hasPermission('reports.riders'))
             <a href="{{ route('admin.riders.export') }}" class="btn btn-outline-secondary"><x-admin.icon name="download" class="me-1" /> Export riders</a>
-        @endif
-        @if(auth()->user()->hasPermission('riders.manage'))
-            <a href="{{ route('admin.riders.create') }}" class="btn btn-primary"><x-admin.icon name="plus-lg" class="me-1" /> Add rider</a>
-        @endif
+            @endif
+            @if(auth()->user()->hasPermission('riders.create'))
+            <a href="{{ \App\Support\AdminNavigation::link('admin.riders.create') }}" class="btn btn-primary"><x-admin.icon name="plus-lg" class="me-1" /> Add rider</a>
+            @endif
     </div>
 </div>
 
 <div class="card">
     <div class="card-body p-0">
-        @php $canManage = auth()->user()->hasPermission('riders.manage'); @endphp
         <div class="table-responsive">
             <table class="table table-hover mb-0 admin-rider-table">
                 <thead class="table-light">
@@ -58,7 +57,7 @@
                                 @endif
                             </td>
                             <td class="small">
-                                @if($rider->last_lat !== null && $rider->last_lng !== null)
+                                    @if(auth()->user()->hasPermission('riders.location') && $rider->last_lat !== null && $rider->last_lng !== null)
                                     <a class="admin-inline-icon text-nowrap" href="https://www.google.com/maps?q={{ $rider->last_lat }},{{ $rider->last_lng }}"
                                        target="_blank" rel="noopener" aria-label="Open {{ $rider->user->name }}’s last location in Maps">
                                         <x-admin.icon name="geo-alt" /> Open map
@@ -66,7 +65,7 @@
                                     <div class="text-muted">{{ optional($rider->location_updated_at)->diffForHumans() ?? '—' }}</div>
                                 @else
                                     <span class="text-muted">No GPS yet</span>
-                                @endif
+                                    @endif
                             </td>
                             <td class="small">
                                 @if($rider->status === 'active' && $rider->duty_started_at)
@@ -85,17 +84,23 @@
                                         <x-admin.icon name="three-dots" /> Actions
                                     </summary>
                                     <div class="admin-row-links">
-                                        <a class="admin-inline-icon" href="{{ route('admin.riders.history', $rider) }}">
-                                            <x-admin.icon name="clock-history" /> Rider history
-                                        </a>
-                                        <a class="admin-inline-icon" href="{{ route('admin.riders.locationLogs', $rider) }}">
-                                            <x-admin.icon name="geo-alt" /> Location log
-                                        </a>
-                                        <a class="admin-inline-icon" href="{{ route('admin.riders.activityLogs', $rider) }}">
-                                            <x-admin.icon name="list-check" /> Activity log
-                                        </a>
-                                        @if($canManage)
-                                            <a class="admin-inline-icon" href="{{ route('admin.riders.edit', $rider) }}">
+                                        @if(auth()->user()->hasPermission('riders.history'))
+                                            <a class="admin-inline-icon" href="{{ \App\Support\AdminNavigation::link('admin.riders.history', ['rider' => $rider]) }}">
+                                                <x-admin.icon name="clock-history" /> Rider history
+                                            </a>
+                                        @endif
+                                        @if(auth()->user()->hasPermission('riders.location'))
+                                            <a class="admin-inline-icon" href="{{ \App\Support\AdminNavigation::link('admin.riders.locationLogs', ['rider' => $rider]) }}">
+                                                <x-admin.icon name="geo-alt" /> Location log
+                                            </a>
+                                        @endif
+                                        @if(auth()->user()->hasPermission('riders.activity'))
+                                            <a class="admin-inline-icon" href="{{ \App\Support\AdminNavigation::link('admin.riders.activityLogs', ['rider' => $rider]) }}">
+                                                <x-admin.icon name="list-check" /> Activity log
+                                            </a>
+                                        @endif
+                                        @if(auth()->user()->hasPermission('riders.edit'))
+                                            <a class="admin-inline-icon" href="{{ \App\Support\AdminNavigation::link('admin.riders.edit', ['rider' => $rider]) }}">
                                                 <x-admin.icon name="pencil-square" /> Edit rider
                                             </a>
                                             <form method="POST" action="{{ route('admin.riders.toggle', $rider) }}">
@@ -105,6 +110,8 @@
                                                     {{ $rider->isActive() ? 'Set inactive' : 'Set active' }}
                                                 </button>
                                             </form>
+                                        @endif
+                                        @if(auth()->user()->hasPermission('riders.delete'))
                                             <x-admin.protected-delete :action="route('admin.riders.destroy', $rider)"
                                                 :title="'Delete rider ' . $rider->user->name . '?'"
                                                 description="This removes the rider from dispatch and signs them out. Their completed orders and collections stay in history.">

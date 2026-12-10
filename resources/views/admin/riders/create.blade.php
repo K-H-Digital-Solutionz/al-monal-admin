@@ -5,12 +5,12 @@
 @section('content')
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h2 class="mb-0">Add New Rider</h2>
-    <a href="{{ route('admin.riders.index') }}" class="btn btn-outline-secondary">Back</a>
+    <a href="{{ \App\Support\AdminNavigation::back(route('admin.riders.index')) }}" class="btn btn-outline-secondary">Back</a>
 </div>
 
 <div class="card">
     <div class="card-body">
-        <form method="POST" action="{{ route('admin.riders.store') }}">
+        <form method="POST" action="{{ route('admin.riders.store', \App\Support\AdminNavigation::context()) }}">
             @csrf
 
             <h5 class="mb-3">Account Details</h5>
@@ -68,7 +68,7 @@
                 <button type="submit" class="btn btn-primary">
                     <x-admin.icon name="check-lg" /> Create Rider
                 </button>
-                <a href="{{ route('admin.riders.index') }}" class="btn btn-outline-secondary">Cancel</a>
+                <a href="{{ \App\Support\AdminNavigation::back(route('admin.riders.index')) }}" class="btn btn-outline-secondary">Cancel</a>
             </div>
         </form>
     </div>

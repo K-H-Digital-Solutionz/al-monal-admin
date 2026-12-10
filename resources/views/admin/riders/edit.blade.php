@@ -6,12 +6,17 @@
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h2 class="mb-0">Edit Rider</h2>
     <div class="d-flex gap-2 align-items-center">
+        @if(auth()->user()->hasPermission('riders.delete'))
         <x-admin.protected-delete :action="route('admin.riders.destroy', $rider)"
             :title="'Delete rider ' . $rider->user->name . '?'"
             description="This removes the rider from dispatch and signs them out. Their completed orders and collections stay in history.">
             Delete rider
         </x-admin.protected-delete>
-        <a href="{{ route('admin.riders.index') }}" class="btn btn-outline-secondary">Back</a>
+        @endif
+        @if(auth()->user()->hasPermission('riders.history'))
+            <a href="{{ \App\Support\AdminNavigation::link('admin.riders.history', ['rider' => $rider]) }}" class="btn btn-outline-primary">Rider history</a>
+        @endif
+        <a href="{{ \App\Support\AdminNavigation::back(route('admin.riders.index')) }}" class="btn btn-outline-secondary">Back</a>
     </div>
 </div>
 
@@ -22,7 +27,7 @@
         <div class="row g-3">
             <div class="col-md-6">
                 <div class="text-muted small">Last GPS</div>
-                @if($rider->last_lat && $rider->last_lng)
+                    @if(auth()->user()->hasPermission('riders.location') && $rider->last_lat && $rider->last_lng)
                     <a class="fw-semibold" href="https://www.google.com/maps?q={{ $rider->last_lat }},{{ $rider->last_lng }}" target="_blank" rel="noopener">
                         {{ number_format((float)$rider->last_lat, 6) }}, {{ number_format((float)$rider->last_lng, 6) }}
                     </a>
@@ -31,7 +36,7 @@
                     </div>
                 @else
                     <span class="text-muted">No location received from app yet</span>
-                @endif
+                    @endif
             </div>
             <div class="col-md-6">
                 <div class="text-muted small">Duty / status times</div>
@@ -46,7 +51,7 @@
 
 <div class="card">
     <div class="card-body">
-        <form method="POST" action="{{ route('admin.riders.update', $rider) }}">
+        <form method="POST" action="{{ route('admin.riders.update', ['rider' => $rider] + \App\Support\AdminNavigation::context()) }}">
             @csrf
             @method('PUT')
 
@@ -106,7 +111,7 @@
                 <button type="submit" class="btn btn-primary">
                     <x-admin.icon name="check-lg" /> Update Rider
                 </button>
-                <a href="{{ route('admin.riders.index') }}" class="btn btn-outline-secondary">Cancel</a>
+                <a href="{{ \App\Support\AdminNavigation::back(route('admin.riders.index')) }}" class="btn btn-outline-secondary">Cancel</a>
             </div>
         </form>
     </div>
