@@ -6,13 +6,13 @@
 <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
     <h1 class="mb-0">Order #{{ $order->id }}</h1>
     <div class="d-flex gap-2">
-        @if(auth()->user()->hasPermission('orders.manage'))
-        <a href="{{ route('admin.orders.edit', $order) }}" class="btn btn-dark btn-sm">
+        @if(auth()->user()->hasPermission('orders.edit'))
+        <a href="{{ \App\Support\AdminNavigation::link('admin.orders.edit', ['order' => $order]) }}" class="btn btn-dark btn-sm">
             <x-admin.icon name="pencil-square" /> Edit
         </a>
         <x-admin.delete-order :order="$order" />
         @endif
-        <a href="{{ route('admin.orders.index') }}" class="btn btn-outline-secondary btn-sm">Back</a>
+        <a href="{{ \App\Support\AdminNavigation::back(route('admin.orders.index')) }}" class="btn btn-outline-secondary btn-sm">Back</a>
     </div>
 </div>
 
@@ -22,13 +22,6 @@
     <ul class="mb-0">@foreach($orderErrors as $message)<li>{{ $message }}</li>@endforeach</ul>
 </div>
 @endif
-@if(session('success'))
-<div class="alert alert-success">{{ session('success') }}</div>
-@endif
-@if(session('error'))
-<div class="alert alert-danger">{{ session('error') }}</div>
-@endif
-
 @if($order->status === \App\Models\Order::STATUS_CANCELLED)
     <section class="alert alert-danger" aria-labelledby="cancellationHeading">
         <h2 class="h6 fs-6 mb-1" id="cancellationHeading"><x-admin.icon name="x-circle" /> Order cancelled</h2>
@@ -209,7 +202,7 @@
 
                 @if($order->online_payment_removed_at)
                     <div class="small text-muted mt-2">Online payment entry removed {{ $order->online_payment_removed_at->format('d M Y, H:i') }}.</div>
-                @elseif(auth()->user()->hasPermission('orders.manage') && $order->hasRecordedOnlinePayment())
+                @elseif(auth()->user()->hasPermission('payments.delete') && $order->hasRecordedOnlinePayment())
                     <div class="mt-3">
                         <x-admin.delete-online-payment :order="$order">Delete online payment</x-admin.delete-online-payment>
                     </div>
@@ -240,7 +233,7 @@
 </div>
 
 {{-- Admin assign rider (optional — riders can still self-accept unassigned jobs) --}}
-@if(!in_array($order->status, [\App\Models\Order::STATUS_COMPLETED, \App\Models\Order::STATUS_CANCELLED], true))
+@if(auth()->user()->hasPermission('orders.assign') && !in_array($order->status, [\App\Models\Order::STATUS_COMPLETED, \App\Models\Order::STATUS_CANCELLED], true))
 <div class="card mb-3 border-0 shadow-sm">
     <div class="card-body">
         <h5 class="mb-3"><x-admin.icon name="person-check" /> Assign rider</h5>
@@ -248,7 +241,7 @@
             <p class="mb-2">Current: <strong>{{ $order->rider->user->name ?? 'Rider #'.$order->rider->id }}</strong>
                 <span class="badge {{ ($order->rider->status ?? '') === 'active' ? 'bg-success' : 'bg-secondary' }}">{{ $order->rider->status ?? '' }}</span>
             </p>
-            @if($order->rider->last_lat && $order->rider->last_lng)
+            @if(auth()->user()->hasPermission('riders.location') && $order->rider->last_lat && $order->rider->last_lng)
                 <div class="small mb-2">
                     <x-admin.icon name="geo-alt" /> Live location:
                     <a href="https://www.google.com/maps?q={{ $order->rider->last_lat }},{{ $order->rider->last_lng }}" target="_blank" rel="noopener">
@@ -283,7 +276,7 @@
                             {{ $r->user->name ?? ('Rider #'.$r->id) }}
                             [{{ strtoupper($r->status ?? '—') }}]
                             @if($r->vehicle_number) — {{ $r->vehicle_number }} @endif
-                            @if($r->last_lat)
+                            @if(auth()->user()->hasPermission('riders.location') && $r->last_lat)
                                 · GPS {{ number_format((float)$r->last_lat, 5) }},{{ number_format((float)$r->last_lng, 5) }}
                                 @if($r->location_updated_at) ({{ $r->location_updated_at->diffForHumans() }}) @endif
                             @endif
@@ -301,7 +294,27 @@
 @endif
 
 
-@if($order->status !== \App\Models\Order::STATUS_CANCELLED && auth()->user()->hasPermission('orders.manage'))
+@if(auth()->user()->hasPermission('orders.status'))
+<div class="card mb-3 border-0 shadow-sm">
+    <div class="card-body">
+        <form method="POST" action="{{ route('admin.orders.status', $order) }}" class="d-flex flex-wrap align-items-end gap-2">
+            @csrf
+            <div>
+                <label for="order-status" class="form-label">Order status</label>
+                <select name="status" id="order-status" class="form-select">
+                    @foreach(\App\Models\Order::statuses() as $status)
+                        @continue($status === \App\Models\Order::STATUS_CANCELLED && $order->status !== $status)
+                        <option value="{{ $status }}" @selected($order->status === $status)>{{ str_replace('_', ' ', $status) }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <button class="btn btn-outline-primary">Update status</button>
+        </form>
+    </div>
+</div>
+@endif
+
+@if($order->status !== \App\Models\Order::STATUS_CANCELLED && auth()->user()->hasPermission('orders.cancel'))
 <div id="cancel-order" class="card mb-3 border-danger border-opacity-25">
     <div class="card-body">
         <h5 class="text-danger mb-3"><x-admin.icon name="x-circle" /> Cancel order</h5>
