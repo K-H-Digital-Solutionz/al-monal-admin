@@ -3,6 +3,9 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\AdminPaymentFilters;
+use Illuminate\Support\Carbon;
+use App\Support\AdminNavigation;
 use App\Models\Order;
 use App\Models\CashSettlement;
 use App\Models\City;
@@ -98,12 +101,9 @@ class OrderController extends Controller
     }
 
 
-    public function onlinePayments(Request $request)
+    public function onlinePayments(AdminPaymentFilters $request)
     {
-        $filters = $request->validate([
-            'q' => 'nullable|string|max:100',
-            'method' => 'nullable|in:clear,split',
-        ]);
+        $filters = $request->filters();
         $search = trim($filters['q'] ?? '');
         $method = $filters['method'] ?? null;
 
@@ -120,6 +120,12 @@ class OrderController extends Controller
                 });
             }
         });
+
+        $recordedAt = DB::raw('COALESCE(payment_marked_online_at, created_at)');
+        $query->when($filters['date_from'], fn ($query, $from) => $query->where($recordedAt, '>=', Carbon::parse($from)->startOfDay()))
+            ->when($filters['date_to'], fn ($query, $to) => $query->where($recordedAt, '<', Carbon::parse($to)->addDay()->startOfDay()))
+            ->when($filters['city_id'], fn ($query, $id) => $query->where('city_id', $id))
+            ->when($filters['rider_id'], fn ($query, $id) => $query->where('assigned_rider_id', $id));
 
         if ($search !== '') {
             $query->where(function ($query) use ($search) {
@@ -138,12 +144,15 @@ class OrderController extends Controller
             ->selectRaw("SUM({$onlineAmount}) AS amount")
             ->groupBy('currency')->orderBy('currency')->get();
 
-        $payments = $query->with('rider.user:id,name')
+        $payments = $query->with(['rider.user:id,name', 'city:id,name'])
             ->select('orders.*')->selectRaw("{$onlineAmount} AS online_amount")
             ->orderByRaw('COALESCE(payment_marked_online_at, created_at) DESC')
             ->orderByDesc('id')->paginate(20)->withQueryString();
 
-        return view('admin.orders.online-payments', compact('payments', 'totals', 'search', 'method'));
+        $cities = City::orderBy('name')->get();
+        $riders = Rider::withTrashed()->with('user')->orderBy('id')->get();
+
+        return view('admin.orders.online-payments', compact('payments', 'totals', 'search', 'method', 'filters', 'cities', 'riders'));
     }
 
     private function applyOrderFilters(Builder $query, Request $request): void
@@ -328,6 +337,8 @@ class OrderController extends Controller
 
     public function store(Request $request)
     {
+        abort_if($request->filled('rider_id') && !$request->user()->hasPermission('orders.assign'), 403);
+
         $validated = $request->validate([
             'customer_name'       => 'required|string|max:255',
             'customer_phone'      => 'required|string|max:20',
@@ -387,20 +398,18 @@ class OrderController extends Controller
             $order = DB::transaction(function () use ($validated, $currency, $shipping, $subtotal, $total, $lines, $onlineAmount, $paymentType, &$duplicate, &$slipPath) {
                 DB::table('order_creation_lock')->where('id', 1)->lockForUpdate()->first();
 
-                $name = $this->normalizedCustomerName($validated['customer_name']);
                 $phone = $this->normalizedCustomerPhone($validated['customer_phone']);
-                $duplicate = Order::query()
-                    ->active()
-                    ->select('id', 'customer_name', 'customer_phone')
-                    ->orderBy('id')
-                    ->cursor()
-                    ->first(fn (Order $existing) =>
-                        $this->normalizedCustomerName($existing->customer_name) === $name
-                        || ($phone !== '' && $this->normalizedCustomerPhone($existing->customer_phone) === $phone)
-                    );
+                if ($phone !== '') {
+                    $duplicate = Order::query()
+                        ->active()
+                        ->select('id', 'customer_phone')
+                        ->orderBy('id')
+                        ->cursor()
+                        ->first(fn (Order $existing) => $this->normalizedCustomerPhone($existing->customer_phone) === $phone);
 
-                if ($duplicate) {
-                    return null;
+                    if ($duplicate) {
+                        return null;
+                    }
                 }
 
                 $rider = isset($validated['rider_id'])
@@ -467,17 +476,12 @@ class OrderController extends Controller
         }
 
         if ($duplicate) {
-            return redirect()->route('admin.orders.show', $duplicate)
-                ->with('error', "Order #{$duplicate->id} is still open for this customer name or phone.");
+            return redirect()->route('admin.orders.show', ['order' => $duplicate] + AdminNavigation::context())
+                ->with('error', "Order #{$duplicate->id} is still open for this phone number.");
         }
 
-        return redirect()->route('admin.orders.show', $order)
+        return redirect()->route('admin.orders.show', ['order' => $order] + AdminNavigation::context())
             ->with('success', 'Order #' . $order->id . ' created. Total: ' . $currency . ' ' . number_format($total, 2));
-    }
-
-    private function normalizedCustomerName(string $name): string
-    {
-        return mb_strtolower(trim(preg_replace('/\s+/u', ' ', $name)));
     }
 
     private function normalizedCustomerPhone(string $phone): string
@@ -547,8 +551,17 @@ class OrderController extends Controller
         $subtotal = round($subtotal, 2);
         $total = round($subtotal + $shipping, 2);
 
-        DB::transaction(function () use ($order, $validated, $currency, $shipping, $subtotal, $total, $lines) {
+        DB::transaction(function () use ($request, $order, $validated, $currency, $shipping, $subtotal, $total, $lines) {
             $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if (!empty($validated['status']) && $validated['status'] !== $order->status) {
+                abort_unless($request->user()->hasPermission('orders.status'), 403);
+                abort_if($validated['status'] === Order::STATUS_CANCELLED, 403);
+            }
+
+            if ($order->payment_type === Order::PAYMENT_CLEAR && $validated['payment_type'] === Order::PAYMENT_COD) {
+                abort_unless($request->user()->hasPermission('payments.delete'), 403);
+            }
+
             if ((int) $order->city_id !== (int) $validated['city_id']
                 && $order->rider && !$order->rider->servesCity((int) $validated['city_id'])) {
                 throw ValidationException::withMessages(['city_id' => 'The assigned rider is not approved for this destination city.']);
@@ -627,7 +640,7 @@ class OrderController extends Controller
             ]);
         });
 
-        return redirect()->route('admin.orders.show', $order)
+        return redirect()->to(AdminNavigation::back(route('admin.orders.show', $order)))
             ->with('success', 'Order #' . $order->id . ' updated successfully.');
     }
 
@@ -758,7 +771,13 @@ class OrderController extends Controller
 
         $oldStatus = $order->status;
         $newStatus = $request->status;
+        if ($newStatus === $oldStatus) {
+            return back();
+        }
+
         if ($newStatus === Order::STATUS_CANCELLED) {
+            abort_unless($request->user()->hasPermission('orders.cancel'), 403);
+
             return $this->cancel($request, $order);
         }
 
