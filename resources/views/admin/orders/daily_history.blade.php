@@ -5,7 +5,9 @@
 @section('content')
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h2 class="mb-0">Order History — Day wise</h2>
+        @if(auth()->user()->hasPermission('orders.view'))
     <a href="{{ route('admin.orders.index') }}" class="btn btn-outline-secondary btn-sm">Orders list</a>
+        @endif
 </div>
 
 <form method="GET" class="card border-0 shadow-sm mb-3">

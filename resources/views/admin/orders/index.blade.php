@@ -4,8 +4,8 @@
 
 @section('content')
 @php
-    $canManage = auth()->user()->hasPermission('orders.manage');
-    $canExport = $canManage || auth()->user()->hasPermission('reports.view');
+    $canExportOrders = auth()->user()->hasPermission('reports.orders');
+    $canExportCustomers = auth()->user()->hasPermission('reports.customers');
     $hasFilters = request()->anyFilled(['q', 'status', 'payment_type', 'date_from', 'date_to']);
 @endphp
 <div class="admin-page-heading">
@@ -14,7 +14,7 @@
         <p class="text-muted mb-0">Search orders, check payment, and assign riders.</p>
     </div>
     <div class="admin-heading-actions">
-        @if($canExport)
+        @if($canExportOrders || $canExportCustomers)
             <div class="dropdown admin-searchable-menu">
                 <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
                     <x-admin.icon name="download" class="me-1" /> Export
@@ -23,14 +23,18 @@
                     <li class="admin-menu-search">
                         <input type="search" class="form-control form-control-sm" placeholder="Search export options…" aria-label="Search export options" autocomplete="off">
                     </li>
-                    <li><a class="dropdown-item" href="{{ route('admin.orders.export', request()->except('page')) }}">Export filtered orders</a></li>
-                    <li><a class="dropdown-item" href="{{ route('admin.orders.exportCustomers', request()->only('q')) }}">Export customers</a></li>
+                    @if($canExportOrders)
+                        <li><a class="dropdown-item" href="{{ route('admin.orders.export', request()->except('page')) }}">Export filtered orders</a></li>
+                    @endif
+                    @if($canExportCustomers)
+                        <li><a class="dropdown-item" href="{{ route('admin.orders.exportCustomers', request()->only('q')) }}">Export customers</a></li>
+                    @endif
                     <li class="admin-select-empty" role="status" hidden>No matching options</li>
                 </ul>
             </div>
         @endif
-        @if($canManage)
-            <a href="{{ route('admin.orders.create') }}" class="btn btn-primary"><x-admin.icon name="plus-lg" class="me-1" /> Create order</a>
+        @if(auth()->user()->hasPermission('orders.create'))
+            <a href="{{ \App\Support\AdminNavigation::link('admin.orders.create') }}" class="btn btn-primary"><x-admin.icon name="plus-lg" class="me-1" /> Create order</a>
         @endif
     </div>
 </div>
@@ -210,7 +214,7 @@
                 <tbody>
                     @forelse($orders as $order)
                         <tr>
-                            <td><a href="{{ route('admin.orders.show', $order) }}" class="fw-semibold">#{{ $order->id }}</a></td>
+                            <td><a href="{{ \App\Support\AdminNavigation::link('admin.orders.show', ['order' => $order]) }}" class="fw-semibold">#{{ $order->id }}</a></td>
                             <td>
                                 {{ $order->customer_name }}<br>
                                 <small class="text-muted">{{ $order->customer_phone }}</small>
@@ -244,11 +248,11 @@
                             <td>{{ $order->created_at->format('d M Y, H:i') }}</td>
                             <td>
                                 <div class="d-flex flex-wrap gap-1">
-                                    <a href="{{ route('admin.orders.show', $order) }}" class="btn btn-sm btn-outline-primary admin-inline-icon" aria-label="View order {{ $order->id }}"><x-admin.icon name="arrow-up-right" /> View</a>
-                                    @if($canManage)
-                                        @if($order->status !== \App\Models\Order::STATUS_CANCELLED)
-                                            <a href="{{ route('admin.orders.show', $order) }}#cancel-order" class="btn btn-sm btn-outline-secondary">Cancel order</a>
+                                    <a href="{{ \App\Support\AdminNavigation::link('admin.orders.show', ['order' => $order]) }}" class="btn btn-sm btn-outline-primary admin-inline-icon" aria-label="View order {{ $order->id }}"><x-admin.icon name="arrow-up-right" /> View</a>
+                                        @if(auth()->user()->hasPermission('orders.cancel') && $order->status !== \App\Models\Order::STATUS_CANCELLED)
+                                        <a href="{{ \App\Support\AdminNavigation::link('admin.orders.show', ['order' => $order]) }}#cancel-order" class="btn btn-sm btn-outline-secondary">Cancel order</a>
                                         @endif
+                                    @if(auth()->user()->hasPermission('orders.delete'))
                                         <x-admin.delete-order :order="$order" />
                                     @endif
                                 </div>
