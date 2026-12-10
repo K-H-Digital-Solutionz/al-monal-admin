@@ -6,19 +6,17 @@
 <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
     <div>
         <h2 class="mb-0">COD Collection History</h2>
-        <div class="text-muted small">Permanent record of cash collected from riders</div>
+        <div class="text-muted small">Cash collected from riders for the selected dates and filters.</div>
     </div>
     <div class="d-flex flex-wrap gap-2">
-        @if(auth()->user()->hasPermission('orders.view') || auth()->user()->hasPermission('orders.manage'))
-            <a href="{{ route('admin.payments.online') }}" class="btn btn-outline-primary btn-sm">Online Payments</a>
-        @endif
-        <a href="{{ route('admin.riders.index') }}" class="btn btn-outline-secondary btn-sm">Riders</a>
+            @if(auth()->user()->hasPermission('payments.view'))
+            <a href="{{ route('admin.payments.online', \Illuminate\Support\Arr::only($filters, ['date_from', 'date_to', 'city_id', 'rider_id'])) }}" class="btn btn-outline-primary btn-sm">Online Payments</a>
+            @endif
+            @if(auth()->user()->hasPermission('riders.view'))
+            <a href="{{ route('admin.riders.index') }}" class="btn btn-outline-secondary btn-sm">Riders</a>
+            @endif
     </div>
 </div>
-
-@if(session('success'))
-    <div class="alert alert-success">{{ session('success') }}</div>
-@endif
 
 {{-- Summary --}}
 <div class="row g-3 mb-4">
@@ -26,7 +24,13 @@
         <div class="card border-0 shadow-sm h-100">
             <div class="card-body">
                 <div class="text-muted small">Total collected</div>
-                <div class="fs-4 fw-bold text-success">SAR {{ number_format($totals['amount'], 2) }}</div>
+                <div class="fs-4 fw-bold text-success">
+                    @forelse($currencyTotals as $total)
+                        <div>{{ $total->currency ?? 'SAR' }} {{ number_format($total->amount, 2) }}</div>
+                    @empty
+                        <div>SAR 0.00</div>
+                    @endforelse
+                </div>
             </div>
         </div>
     </div>
@@ -49,29 +53,31 @@
     <div class="col-6 col-md-3">
         <div class="card border-0 shadow-sm h-100">
             <div class="card-body">
-                <div class="text-muted small">Items sold</div>
+                <div class="text-muted small">Items settled</div>
                 <div class="fs-4 fw-bold">{{ $totals['items'] }}</div>
             </div>
         </div>
     </div>
 </div>
 
-{{-- Filter --}}
-<form method="GET" class="card mb-4">
-    <div class="card-body d-flex flex-wrap gap-2 align-items-end">
-        <div>
-            <label class="form-label mb-1">Rider</label>
-            <select name="rider_id" class="form-select form-select-sm" style="min-width:220px">
-                <option value="">All riders</option>
-                @foreach($riders as $r)
-                    <option value="{{ $r->id }}" @selected(request('rider_id') == $r->id)>
-                        {{ $r->user->name ?? 'Rider #'.$r->id }}
-                    </option>
-                @endforeach
-            </select>
+@if($errors->any())
+    <div class="alert alert-danger" role="alert">{{ $errors->first() }}</div>
+@endif
+<form method="GET" action="{{ route('admin.riders.settlements') }}" class="card mb-4">
+    <div class="card-body">
+        <div class="row g-3">
+            @include('admin.partials.payment-filters')
         </div>
-        <button type="submit" class="btn btn-dark btn-sm">Filter</button>
-        <a href="{{ route('admin.riders.settlements') }}" class="btn btn-outline-secondary btn-sm">Reset</a>
+        <div class="d-flex flex-wrap gap-2 mt-3">
+            <button type="submit" class="btn btn-primary">Apply filters</button>
+            <a href="{{ route('admin.riders.settlements') }}" class="btn btn-outline-secondary">Reset to last 7 days</a>
+            @if($selectedRider = $riders->firstWhere('id', $filters['rider_id']))
+                <a href="{{ \App\Support\AdminNavigation::link('admin.riders.history', ['rider' => $selectedRider]) }}" class="btn btn-outline-primary">Open rider settlement</a>
+            @endif
+        </div>
+        @if($filters['city_id'])
+            <p class="small text-muted mb-0 mt-3">Showing whole settlements that include an order from this city. Amounts include all orders in those settlements.</p>
+        @endif
     </div>
 </form>
 
@@ -98,7 +104,7 @@
                         <td>{{ $s->id }}</td>
                         <td>{{ $s->created_at->format('d M Y, H:i') }}</td>
                         <td>
-                            <a href="{{ route('admin.riders.history', $s->rider_id) }}">
+                            <a href="{{ \App\Support\AdminNavigation::link('admin.riders.history', ['rider' => $s->rider_id]) }}">
                                 {{ $s->rider->user->name ?? '—' }}
                             </a>
                         </td>
@@ -115,29 +121,36 @@
                         <td>
                             <span class="small text-muted">
                                 @foreach(array_merge($s->order_ids ?? [], $s->clear_order_ids ?? []) as $oid)
-                                    <a href="{{ route('admin.orders.show', $oid) }}">#{{ $oid }}</a>@if(!$loop->last), @endif
+                                        @if(auth()->user()->hasPermission('orders.view'))
+                                        <a href="{{ \App\Support\AdminNavigation::link('admin.orders.show', ['order' => $oid]) }}">#{{ $oid }}</a>
+                                    @else
+                                        #{{ $oid }}
+                                        @endif
+                                    @if(!$loop->last), @endif
                                 @endforeach
                             </span>
                         </td>
                         <td>{{ $s->collector->name ?? '—' }}</td>
                         <td>
+                            @if(auth()->user()->hasPermission('cod.delete'))
                             <x-admin.protected-delete :action="route('admin.riders.settlements.destroy', $s)"
                                 :title="'Delete collection #' . $s->id . '?'"
                                 description="This removes the collection from totals and reopens its orders for settlement.">
                                 Delete
                             </x-admin.protected-delete>
+                            @endif
                         </td>
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="10" class="text-center text-muted py-5">No cash collections yet.</td>
+                        <td colspan="10" class="text-center text-muted py-5">No cash collections match your filters.</td>
                     </tr>
                 @endforelse
             </tbody>
         </table>
     </div>
     @if($settlements->hasPages())
-        <div class="card-footer">{{ $settlements->withQueryString()->links() }}</div>
+        <div class="card-footer">{{ $settlements->links() }}</div>
     @endif
 </div>
 @endsection
