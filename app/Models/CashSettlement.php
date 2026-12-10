@@ -48,6 +48,6 @@ class CashSettlement extends Model
 
     public function collector(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'collected_by');
+        return $this->belongsTo(User::class, 'collected_by')->withTrashed();
     }
 }
