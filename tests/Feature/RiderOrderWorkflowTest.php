@@ -210,10 +210,17 @@ class RiderOrderWorkflowTest extends TestCase
 
         $this->actingAs($this->riderUser, 'sanctum')
             ->getJson('/api/rider/history')->assertOk()
-            ->assertJsonPath('data.summary.total_completed', 3)
-            ->assertJsonPath('data.summary.total_clear', 1)
+            ->assertJsonPath('data.summary.total_completed', 0)
+            ->assertJsonPath('data.summary.total_clear', 0)
+            ->assertJsonPath('data.summary.total_items', 0)
             ->assertJsonPath('data.summary.total_cash', 0)
-            ->assertJsonPath('data.summary.total_cod_orders', 0);
+            ->assertJsonPath('data.summary.total_cod_orders', 0)
+            ->assertJsonPath('data.by_month.0.completed_count', 3)
+            ->assertJsonPath('data.by_month.0.clear_orders', 1)
+            ->assertJsonPath('data.by_day.0.completed_count', 3)
+            ->assertJsonPath('data.by_day.0.clear_orders', 1);
+
+        $this->getJson('/api/orders?status=done')->assertJsonCount(3, 'data');
     }
 
     public function test_history_counts_paid_deliveries_after_settlement_without_increasing_pending_cash(): void
@@ -239,8 +246,8 @@ class RiderOrderWorkflowTest extends TestCase
         $this->actingAs($this->riderUser, 'sanctum')
             ->getJson('/api/rider/history')
             ->assertOk()
-            ->assertJsonPath('data.summary.total_completed', 3)
-            ->assertJsonPath('data.summary.total_clear', 1)
+            ->assertJsonPath('data.summary.total_completed', 2)
+            ->assertJsonPath('data.summary.total_clear', 0)
             ->assertJsonPath('data.summary.total_cod_orders', 2)
             ->assertJsonPath('data.summary.total_cash', 150)
             ->assertJsonPath('data.by_month.0.clear_orders', 1)
@@ -447,6 +454,156 @@ class RiderOrderWorkflowTest extends TestCase
             'cod_orders_count' => 1,
             'clear_orders_count' => 1,
         ]);
+    }
+
+    public function test_completed_order_back_links_preserve_filtered_rider_history(): void
+    {
+        $order = $this->order($this->city, $this->rider);
+        $order->update(['status' => Order::STATUS_COMPLETED, 'completed_at' => now()]);
+
+        $riderList = route('admin.riders.index', ['page' => 2], false);
+        $riderEdit = route('admin.riders.edit', ['rider' => $this->rider, 'back' => $riderList], false);
+        $history = route('admin.riders.history', [
+            'rider' => $this->rider,
+            'back' => $riderEdit,
+            'month' => now()->format('Y-m'),
+            'payment_type' => 'cod',
+        ], false);
+        $detail = route('admin.orders.show', ['order' => $order, 'back' => $history]);
+        $editOrder = route('admin.orders.edit', [
+            'order' => $order,
+            'back' => route('admin.orders.show', ['order' => $order, 'back' => $history], false),
+        ]);
+
+        $this->actingAs($this->admin, 'web')->get($riderEdit)->assertOk()
+            ->assertSee('href="'.e($riderList).'"', false);
+        $this->get($history)->assertOk()
+            ->assertSee('href="'.e($detail).'"', false)
+            ->assertSee('href="'.e($riderEdit).'"', false);
+        $this->get($detail)->assertOk()
+            ->assertSee('href="'.e($history).'"', false)
+            ->assertSee('href="'.e($editOrder).'"', false);
+        $this->get($editOrder)->assertOk()
+            ->assertSee('href="'.e(route('admin.orders.show', ['order' => $order, 'back' => $history], false)).'"', false);
+    }
+
+    public function test_order_back_link_falls_back_for_external_or_unauthorized_destinations(): void
+    {
+        $order = $this->order($this->city, $this->rider);
+        $reader = User::factory()->create(['role' => 'admin', 'permissions' => ['orders.view']]);
+
+        $this->actingAs($reader, 'web');
+        foreach (['https://example.com', '//example.com', '/admin/orders/export', '/admin/riders'] as $invalidBack) {
+            $this->get(route('admin.orders.show', ['order' => $order, 'back' => $invalidBack]))
+                ->assertOk()
+                ->assertSee('href="'.route('admin.orders.index').'" class="btn btn-outline-secondary btn-sm">Back', false);
+        }
+    }
+
+    public function test_new_orders_only_conflict_with_open_orders_for_the_same_phone(): void
+    {
+        $existing = $this->order($this->city);
+        $data = [
+            'customer_name' => $existing->customer_name,
+            'customer_phone' => '03000000001',
+            'pickup_address' => 'Shop',
+            'destination_address' => 'Customer address',
+            'payment_type' => Order::PAYMENT_COD,
+            'city_id' => $this->city->id,
+            'items' => [['name' => 'Perfume', 'unit_price' => 100, 'quantity' => 1]],
+        ];
+
+        $this->actingAs($this->admin, 'web')->post(route('admin.orders.store'), $data)
+            ->assertSessionHas('success');
+        $this->assertDatabaseCount('orders', 2);
+
+        $data['customer_name'] = 'Different customer name';
+        $data['customer_phone'] = '0300-000 0000';
+        $message = "Order #{$existing->id} is still open for this phone number.";
+        $this->post(route('admin.orders.store'), $data)
+            ->assertRedirectToRoute('admin.orders.show', $existing)
+            ->assertSessionHas('error', $message);
+        $this->assertDatabaseCount('orders', 2);
+        $response = $this->get(route('admin.orders.show', $existing))->assertOk();
+        $this->assertSame(1, substr_count($response->getContent(), $message));
+
+        $existing->update(['status' => Order::STATUS_COMPLETED, 'completed_at' => now()]);
+        $this->post(route('admin.orders.store'), $data)->assertSessionHas('success');
+        $this->assertDatabaseCount('orders', 3);
+
+        Order::where('customer_phone', $data['customer_phone'])->update(['status' => Order::STATUS_CANCELLED]);
+        $this->post(route('admin.orders.store'), $data)->assertSessionHas('success');
+        $this->assertDatabaseCount('orders', 4);
+    }
+
+    public function test_payment_registers_default_to_seven_days_and_apply_date_city_and_rider_filters(): void
+    {
+        $this->travelTo(now()->setDate(2026, 12, 10)->setTime(12, 0));
+        $otherCity = City::create(['name' => 'Other city', 'is_active' => true]);
+        $otherRider = Rider::create([
+            'user_id' => User::factory()->create(['role' => 'rider'])->id,
+            'status' => 'active',
+        ]);
+
+        $createPaidOrder = function (City $city, Rider $rider, string $name, string $recordedAt, int $amount) {
+            $order = $this->order($city, $rider);
+            $order->update([
+                'customer_name' => $name,
+                'payment_type' => Order::PAYMENT_CLEAR,
+                'payment_marked_online_at' => $recordedAt,
+                'total' => $amount,
+            ]);
+
+            return $order;
+        };
+
+        $matching = $createPaidOrder($this->city, $this->rider, 'Matching customer', '2026-12-04 00:00:00', 80);
+        $old = $createPaidOrder($this->city, $this->rider, 'Old customer', '2026-12-03 23:59:59', 60);
+        $elsewhere = $createPaidOrder($otherCity, $this->rider, 'Other city customer', '2026-12-10 23:59:59', 50);
+        $other = $createPaidOrder($this->city, $otherRider, 'Other rider customer', '2026-12-10 23:59:59', 40);
+
+        $makeSettlement = function (Rider $rider, array $orderIds, array $clearOrderIds, int $amount, string $date) {
+            $settlement = CashSettlement::create([
+                'rider_id' => $rider->id,
+                'amount' => $amount,
+                'currency' => 'SAR',
+                'orders_count' => count($orderIds) + count($clearOrderIds),
+                'items_count' => count($orderIds) + count($clearOrderIds),
+                'order_ids' => $orderIds,
+                'clear_order_ids' => $clearOrderIds,
+            ]);
+            $settlement->forceFill(['created_at' => $date])->save();
+        };
+
+        $makeSettlement($this->rider, [$elsewhere->id], [(string) $matching->id], 123, '2026-12-04 00:00:00');
+        $makeSettlement($this->rider, [$old->id], [], 234, '2026-12-03 23:59:59');
+        $makeSettlement($this->rider, [$elsewhere->id], [], 345, '2026-12-10 23:59:59');
+        $makeSettlement($otherRider, [$other->id], [], 456, '2026-12-10 23:59:59');
+
+        $this->actingAs($this->admin, 'web');
+        $this->get(route('admin.payments.online'))->assertOk()
+            ->assertSee('SAR 170.00')->assertDontSee('Old customer');
+        $this->get(route('admin.riders.settlements'))->assertOk()
+            ->assertSee('SAR 924.00')->assertDontSee('SAR 234.00');
+
+        $filters = [
+            'date_from' => '2026-12-04',
+            'date_to' => '2026-12-10',
+            'city_id' => $this->city->id,
+            'rider_id' => $this->rider->id,
+        ];
+        $this->get(route('admin.payments.online', $filters))->assertOk()
+            ->assertSee('Matching customer')->assertSee('SAR 80.00')
+            ->assertDontSee('Other city customer')->assertDontSee('Other rider customer');
+        $this->get(route('admin.riders.settlements', $filters))->assertOk()
+            ->assertSee('Showing whole settlements')->assertSee('SAR 123.00')
+            ->assertDontSee('SAR 345.00')->assertDontSee('SAR 456.00');
+
+        $earlier = ['date_from' => '2026-12-03', 'date_to' => '2026-12-03'] + $filters;
+        $this->get(route('admin.payments.online', $earlier))->assertOk()
+            ->assertSee('Old customer')->assertSee('SAR 60.00')->assertDontSee('Matching customer');
+        $this->get(route('admin.riders.settlements', $earlier))->assertOk()
+            ->assertSee('SAR 234.00')->assertDontSee('SAR 123.00');
     }
 
     private function order(City $city, ?Rider $rider = null): Order
