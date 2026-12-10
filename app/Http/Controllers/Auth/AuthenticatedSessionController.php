@@ -28,13 +28,10 @@ class AuthenticatedSessionController extends Controller
 
         $request->session()->regenerate();
 
-        // return redirect()->intended(route('dashboard', absolute: false));
-        // Purani line
-        // return redirect()->intended(RouteServiceProvider::HOME);
+        if ($request->user()->isAdmin()) {
+            $request->session()->forget('url.intended');
 
-        // Nayi line (role based)
-        if (auth()->user()->role === 'admin') {
-            return redirect()->intended(route('admin.dashboard'));
+            return redirect()->route('admin.home');
         }
 
         return redirect()->intended('/');
