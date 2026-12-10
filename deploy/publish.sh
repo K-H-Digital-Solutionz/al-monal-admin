@@ -49,7 +49,7 @@ archive="$temporary/laravel.tar.gz"
 tar -czf "$archive" -C "$temporary/source" .
 
 target="${CPANEL_USER}@${CPANEL_HOST}"
-options=(-o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+options=(-o AddressFamily=inet -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
     -o "UserKnownHostsFile=$temporary/known_hosts" -o ConnectTimeout=15 -i "$temporary/key")
 incoming="$deploy_path/incoming"
 ssh "${options[@]}" -p "$port" "$target" \
