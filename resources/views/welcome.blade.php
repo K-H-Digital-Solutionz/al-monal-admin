@@ -138,16 +138,11 @@
         </a>
         <div class="d-flex align-items-center gap-2">
             @auth
-                @if(auth()->user()->role === 'admin')
-                    <a href="{{ route('admin.dashboard') }}" class="btn btn-sm btn-light rounded-pill px-3">Dashboard</a>
-                @else
-                    <a href="{{ url('/dashboard') }}" class="btn btn-sm btn-light rounded-pill px-3">Dashboard</a>
+                @if(auth()->user()->isAdmin())
+                    <a href="{{ route('admin.home') }}" class="btn btn-sm btn-light rounded-pill px-3">Open Admin Panel</a>
                 @endif
             @else
                 <a href="{{ route('login') }}" class="btn btn-sm btn-outline-light rounded-pill px-3">Sign In</a>
-                @if (Route::has('register'))
-                    <a href="{{ route('register') }}" class="btn btn-sm btn-light rounded-pill px-3">Register</a>
-                @endif
             @endauth
         </div>
     </div>
@@ -168,13 +163,9 @@
                 </p>
                 <div class="d-flex flex-wrap gap-3">
                     @auth
-                        @if(auth()->user()->role === 'admin')
-                            <a href="{{ route('admin.dashboard') }}" class="btn btn-hero btn-hero-primary">
-                                <i class="bi bi-speedometer2 me-1"></i> Go to Dashboard
-                            </a>
-                        @else
-                            <a href="{{ url('/dashboard') }}" class="btn btn-hero btn-hero-primary">
-                                <i class="bi bi-speedometer2 me-1"></i> Go to Dashboard
+                        @if(auth()->user()->isAdmin())
+                            <a href="{{ route('admin.home') }}" class="btn btn-hero btn-hero-primary">
+                                <i class="bi bi-speedometer2 me-1"></i> Open Admin Panel
                             </a>
                         @endif
                     @else
@@ -238,8 +229,8 @@
         <h2 class="fw-bold mb-3">Ready to manage deliveries?</h2>
         <p class="mb-4 opacity-75">Login to the admin panel and start creating orders.</p>
         @auth
-            @if(auth()->user()->role === 'admin')
-                <a href="{{ route('admin.dashboard') }}" class="btn btn-hero btn-hero-primary">Open Dashboard</a>
+            @if(auth()->user()->isAdmin())
+                <a href="{{ route('admin.home') }}" class="btn btn-hero btn-hero-primary">Open Admin Panel</a>
             @endif
         @else
             <a href="{{ route('login') }}" class="btn btn-hero btn-hero-primary">
