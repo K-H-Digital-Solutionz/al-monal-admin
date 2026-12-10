@@ -5,8 +5,8 @@
 @section('content')
 @php
     $user = auth()->user();
-    $canViewOrders = $user->hasPermission('orders.view') || $user->hasPermission('orders.manage');
-    $canViewRiders = $user->hasPermission('riders.view') || $user->hasPermission('riders.manage');
+    $canViewOrders = $user->hasPermission('orders.view');
+    $canViewRiders = $user->hasPermission('riders.view');
     $statusTotal = max(1, $statusCounts->sum());
     $largestCityQueue = max(1, $ordersByCity->max('count') ?? 0);
     $metrics = [
@@ -14,8 +14,10 @@
         ['inboxes', $stats['awaiting_rider'], 'Awaiting rider', 'Open dispatch queue', $canViewOrders ? route('admin.orders.index', ['status' => 'ORDER_CREATED']) : null],
         ['box-seam', $stats['active_orders'], 'Open orders', 'All open statuses', $canViewOrders ? route('admin.orders.index', ['status' => 'open']) : null],
         ['check2-circle', $stats['completed_orders'], 'Completed orders', 'Created in the last 7 days', $canViewOrders ? route('admin.orders.index', ['status' => 'COMPLETED', 'date_from' => $stats['date_from']]) : null],
-        ['people', $stats['active_riders'] . ' / ' . $stats['total_riders'], 'Active riders', 'Active out of all riders', $canViewRiders ? route('admin.riders.index') : null],
     ];
+    if ($canViewRiders) {
+        $metrics[] = ['people', $stats['active_riders'] . ' / ' . $stats['total_riders'], 'Active riders', 'Active out of all riders', route('admin.riders.index')];
+    }
 @endphp
 <div class="admin-page-heading dispatch-banner">
     <div>
@@ -23,11 +25,11 @@
         <p class="dispatch-period mb-0"><x-admin.icon name="calendar3" class="me-1" /> Last 7 days · {{ $stats['period_label'] }}</p>
     </div>
     <div class="admin-heading-actions">
-        @if($canViewOrders)
+        @if($user->hasPermission('orders.history'))
             <a class="btn dispatch-secondary" href="{{ route('admin.orders.dailyHistory') }}"><x-admin.icon name="calendar3" class="me-1" /> Order history</a>
         @endif
-        @if($user->hasPermission('orders.manage'))
-            <a class="btn dispatch-primary" href="{{ route('admin.orders.create') }}"><x-admin.icon name="plus-lg" class="me-1" /> New order</a>
+        @if($user->hasPermission('orders.create'))
+            <a class="btn dispatch-primary" href="{{ \App\Support\AdminNavigation::link('admin.orders.create') }}"><x-admin.icon name="plus-lg" class="me-1" /> New order</a>
         @endif
     </div>
 </div>
@@ -51,6 +53,7 @@
 </div>
 
 <div class="row g-3 mb-4">
+    @if($canViewOrders)
     <div class="col-xl-7">
         <section class="card h-100" aria-labelledby="recentOrdersHeading">
             <div class="card-header d-flex align-items-center justify-content-between gap-2">
@@ -64,7 +67,7 @@
                     @forelse($recentOrders as $order)
                         <tr>
                             <td>
-                                @if($canViewOrders)<a href="{{ route('admin.orders.show', $order) }}" class="fw-semibold">#{{ $order->id }}</a>
+                                @if($canViewOrders)<a href="{{ \App\Support\AdminNavigation::link('admin.orders.show', ['order' => $order]) }}" class="fw-semibold">#{{ $order->id }}</a>
                                 @else<strong>#{{ $order->id }}</strong>@endif
                                 <div class="small">{{ $order->customer_name }}</div>
                                 <div class="small text-muted d-sm-none">{{ $order->rider?->user?->name ?? 'Unassigned' }}</div>
@@ -82,7 +85,9 @@
         </section>
     </div>
 
-    <div class="col-xl-5">
+    @endif
+
+    <div class="{{ $canViewOrders ? 'col-xl-5' : 'col-12' }}">
         <section class="card h-100" aria-labelledby="cityWorkloadHeading">
             <div class="card-header"><h2 class="h6 fs-6 mb-0" id="cityWorkloadHeading">Open orders by city</h2></div>
             <div class="card-body">

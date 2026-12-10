@@ -7,10 +7,22 @@ use App\Models\City;
 use App\Models\Order;
 use App\Models\Rider;
 use Carbon\Carbon;
+use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
-    public function index()
+    public function home(Request $request)
+    {
+        foreach (config('admin_access.sections') as $permission => $section) {
+            if ($request->user()->hasPermission($permission)) {
+                return redirect()->route($section['route']);
+            }
+        }
+
+        return view('admin.no-access');
+    }
+
+    public function index(Request $request)
     {
         $from = Carbon::today()->subDays(6)->startOfDay();
         $to = Carbon::today()->endOfDay();
@@ -33,10 +45,9 @@ class DashboardController extends Controller
             'period_label'     => $from->format('d M') . ' – ' . $to->format('d M Y'),
         ];
 
-        $recentOrders = Order::with(['rider.user', 'creator', 'city'])
-            ->latest()
-            ->take(10)
-            ->get();
+        $recentOrders = $request->user()->hasPermission('orders.view')
+            ? Order::with('rider.user')->latest()->take(10)->get()
+            : collect();
 
         $statusCounts = Order::whereBetween('created_at', [$from, $to])
             ->selectRaw('status, count(*) as total')
