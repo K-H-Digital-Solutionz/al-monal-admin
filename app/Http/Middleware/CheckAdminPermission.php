@@ -10,37 +10,9 @@ class CheckAdminPermission
 {
     public function handle(Request $request, Closure $next, string ...$permissions): Response
     {
-        $user = $request->user();
-
-        if (!$user) {
-            abort(403, 'Unauthorized.');
-        }
-
-        $role = (string) ($user->role ?? '');
-        $rawSuper = $user->getAttributes()['is_super_admin'] ?? null;
-        $isSuper = $user->isSuperAdmin()
-            || $rawSuper === 1
-            || $rawSuper === '1'
-            || $rawSuper === true;
-
-        if ($role !== 'admin' && !$isSuper) {
-            abort(403, 'Unauthorized.');
-        }
-
-        if ($isSuper) {
-            return $next($request);
-        }
-
-        if (empty($permissions)) {
-            return $next($request);
-        }
-
-        foreach ($permissions as $perm) {
-            foreach (explode(',', $perm) as $key) {
-                $key = trim($key);
-                if ($key !== '' && $user->hasPermission($key)) {
-                    return $next($request);
-                }
+        foreach ($permissions as $permission) {
+            if ($request->user()?->hasPermission($permission)) {
+                return $next($request);
             }
         }
 
