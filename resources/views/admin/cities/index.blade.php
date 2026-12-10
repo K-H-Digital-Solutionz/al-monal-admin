@@ -3,7 +3,9 @@
 @section('content')
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h2 class="mb-0">Cities</h2>
-    <a href="{{ route('admin.cities.create') }}" class="btn btn-primary btn-sm"><x-admin.icon name="plus-lg" /> Add City</a>
+        @if(auth()->user()->hasPermission('cities.create'))
+    <a href="{{ \App\Support\AdminNavigation::link('admin.cities.create') }}" class="btn btn-primary btn-sm"><x-admin.icon name="plus-lg" /> Add City</a>
+        @endif
 </div>
 @if(session('success'))<div class="alert alert-success">{{ session('success') }}</div>@endif
 <div class="card border-0 shadow-sm">
@@ -34,17 +36,23 @@
                     </td>
                     <td>{{ $city->orders()->count() }}</td>
                     <td class="text-end">
+                        @if(auth()->user()->hasPermission('cities.edit'))
                         <form method="POST" action="{{ route('admin.cities.toggle', $city) }}" class="d-inline">@csrf
                             <button class="btn btn-sm btn-outline-secondary admin-inline-icon">
                                 <x-admin.icon :name="$city->is_active ? 'pause-circle' : 'check-circle'" />
                                 {{ $city->is_active ? 'Deactivate' : 'Activate' }}
                             </button>
                         </form>
-                        <a href="{{ route('admin.cities.edit', $city) }}" class="btn btn-sm btn-outline-secondary admin-inline-icon"><x-admin.icon name="pencil-square" /> Edit</a>
+                        @endif
+                        @if(auth()->user()->hasPermission('cities.edit'))
+                        <a href="{{ \App\Support\AdminNavigation::link('admin.cities.edit', ['city' => $city]) }}" class="btn btn-sm btn-outline-secondary admin-inline-icon"><x-admin.icon name="pencil-square" /> Edit</a>
+                        @endif
+                        @if(auth()->user()->hasPermission('cities.delete'))
                         <form method="POST" action="{{ route('admin.cities.destroy', $city) }}" class="d-inline" onsubmit="return confirm('Delete city?')">
                             @csrf @method('DELETE')
                             <button class="btn btn-sm btn-outline-danger admin-inline-icon"><x-admin.icon name="trash" /> Delete</button>
                         </form>
+                        @endif
                     </td>
                 </tr>
                 @empty

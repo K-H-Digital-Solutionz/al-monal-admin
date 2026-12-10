@@ -2,7 +2,7 @@
 @section('title', 'Edit City')
 @section('content')
 <h2 class="mb-4">Edit City</h2>
-<form method="POST" action="{{ route('admin.cities.update', $city) }}" class="card border-0 shadow-sm">
+<form method="POST" action="{{ route('admin.cities.update', ['city' => $city] + \App\Support\AdminNavigation::context()) }}" class="card border-0 shadow-sm">
     @csrf @method('PUT')
     <div class="card-body row g-3">
         <div class="col-md-6">
@@ -22,7 +22,7 @@
     </div>
     <div class="card-footer bg-white">
         <button class="btn btn-dark">Update</button>
-        <a href="{{ route('admin.cities.index') }}" class="btn btn-outline-secondary">Cancel</a>
+        <a href="{{ \App\Support\AdminNavigation::back(route('admin.cities.index')) }}" class="btn btn-outline-secondary">Cancel</a>
     </div>
 </form>
 @endsection

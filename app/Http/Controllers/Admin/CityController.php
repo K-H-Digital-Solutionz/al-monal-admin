@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Support\AdminNavigation;
 use App\Models\City;
 use Illuminate\Http\Request;
 
@@ -31,7 +32,7 @@ class CityController extends Controller
             'sort_order' => $data['sort_order'] ?? 0,
             'is_active' => $request->boolean('is_active', true),
         ]);
-        return redirect()->route('admin.cities.index')->with('success', 'City added.');
+        return redirect()->to(AdminNavigation::back(route('admin.cities.index')))->with('success', 'City added.');
     }
 
     public function edit(City $city)
@@ -51,7 +52,7 @@ class CityController extends Controller
             'sort_order' => $data['sort_order'] ?? 0,
             'is_active' => $request->boolean('is_active'),
         ]);
-        return redirect()->route('admin.cities.index')->with('success', 'City updated.');
+        return redirect()->to(AdminNavigation::back(route('admin.cities.index')))->with('success', 'City updated.');
     }
 
     public function destroy(Request $request, City $city)
