@@ -784,25 +784,25 @@ class OrderController extends Controller
             return response()->json(['success' => false, 'message' => 'Rider not found'], 404);
         }
 
-        // PENDING only (after admin COD collect these go to 0)
-        $pendingCod = Order::where('assigned_rider_id', $rider->id)
-            ->where('payment_type', Order::PAYMENT_COD)
-            ->where(function ($q) {
-                $q->where('cod_collected', true)->orWhere('status', Order::STATUS_COMPLETED);
+        $pending = Order::where('assigned_rider_id', $rider->id)
+            ->where(fn ($query) => $query->where('cod_settled', false)->orWhereNull('cod_settled'))
+            ->where(function ($query) {
+                $query->where('status', Order::STATUS_COMPLETED)
+                    ->orWhere(fn ($cod) => $cod->where('payment_type', Order::PAYMENT_COD)
+                        ->where('cod_collected', true));
             })
-            ->where(function ($q) {
-                $q->where('cod_settled', false)->orWhereNull('cod_settled');
-            });
+            ->withSum('items', 'quantity')
+            ->get();
 
-        $completedOrders = Order::where('assigned_rider_id', $rider->id)
-            ->where('status', Order::STATUS_COMPLETED);
+        $pendingCod = $pending->where('payment_type', Order::PAYMENT_COD);
+        $pendingCompleted = $pending->where('status', Order::STATUS_COMPLETED);
 
         $summary = [
-            'total_completed'  => (clone $completedOrders)->count(),
-            'total_cod_orders' => (clone $pendingCod)->count(),
-            'total_cash'       => (float) (clone $pendingCod)->get()->sum(fn (Order $order) => $order->codDueAmount()),
-            'total_clear'      => (clone $completedOrders)->where('payment_type', Order::PAYMENT_CLEAR)->count(),
-            'total_items'      => (int) (clone $completedOrders)->withSum('items', 'quantity')->get()->sum('items_sum_quantity'),
+            'total_completed'  => $pendingCompleted->count(),
+            'total_cod_orders' => $pendingCod->count(),
+            'total_cash'       => (float) $pendingCod->sum(fn (Order $order) => $order->codDueAmount()),
+            'total_clear'      => $pendingCompleted->where('payment_type', Order::PAYMENT_CLEAR)->count(),
+            'total_items'      => (int) $pendingCompleted->sum('items_sum_quantity'),
             'currency'         => 'SAR',
         ];
 
