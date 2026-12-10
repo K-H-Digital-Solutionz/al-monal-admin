@@ -6,6 +6,9 @@ use App\Models\RiderLocationLog;
 use App\Models\RiderActivityLog;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\AdminPaymentFilters;
+use Illuminate\Support\Carbon;
+use App\Support\AdminNavigation;
 use App\Models\City;
 use App\Models\Order;
 use App\Models\Rider;
@@ -119,7 +122,7 @@ class RiderController extends Controller
             $rider->cities()->sync($validated['city_ids'] ?? []);
         });
 
-        return redirect()->route('admin.riders.index')
+        return redirect()->to(AdminNavigation::back(route('admin.riders.index')))
             ->with('success', 'Rider created successfully.');
     }
 
@@ -168,7 +171,7 @@ class RiderController extends Controller
             }
         });
 
-        return redirect()->route('admin.riders.index')
+        return redirect()->to(AdminNavigation::back(route('admin.riders.index')))
             ->with('success', 'Rider updated successfully.');
     }
 
@@ -344,37 +347,52 @@ class RiderController extends Controller
             : back()->with('success', 'Collection deleted. Its orders are open for settlement again.');
     }
 
-    public function settlements(Request $request)
+    public function settlements(AdminPaymentFilters $request)
     {
-        $query = CashSettlement::with(['rider.user', 'collector'])->latest();
+        $filters = $request->filters();
+        $query = CashSettlement::query()
+            ->when($filters['date_from'], fn ($query, $from) => $query->where('created_at', '>=', Carbon::parse($from)->startOfDay()))
+            ->when($filters['date_to'], fn ($query, $to) => $query->where('created_at', '<', Carbon::parse($to)->addDay()->startOfDay()))
+            ->when($filters['rider_id'], fn ($query, $id) => $query->where('rider_id', $id));
 
-        if ($request->filled('rider_id')) {
-            $query->where('rider_id', $request->rider_id);
+        if ($filters['city_id'] !== null) {
+            // A settlement is a whole transaction and can include orders from several cities.
+            $matchingIds = [];
+            (clone $query)->select('id', 'order_ids', 'clear_order_ids')->chunkById(200, function ($settlements) use ($filters, &$matchingIds) {
+                $orderIdsBySettlement = $settlements->mapWithKeys(fn (CashSettlement $settlement) => [
+                    $settlement->id => array_map('intval', array_merge($settlement->order_ids ?? [], $settlement->clear_order_ids ?? [])),
+                ]);
+                $cityOrders = Order::where('city_id', $filters['city_id'])
+                    ->whereIntegerInRaw('id', $orderIdsBySettlement->flatten()->unique()->all())
+                    ->pluck('id')->flip();
+
+                foreach ($orderIdsBySettlement as $settlementId => $orderIds) {
+                    foreach ($orderIds as $orderId) {
+                        if ($cityOrders->has($orderId)) {
+                            $matchingIds[] = $settlementId;
+                            break;
+                        }
+                    }
+                }
+            });
+            $query->whereIntegerInRaw('id', $matchingIds);
         }
 
-        $settlements = $query->paginate(20);
-        $riders = Rider::with('user')->orderBy('id')->get();
+        $currencyTotals = (clone $query)->select('currency')
+            ->selectRaw('SUM(amount) AS amount, SUM(orders_count) AS orders, SUM(items_count) AS items, COUNT(*) AS count')
+            ->groupBy('currency')->orderBy('currency')->get();
 
         $totals = [
-            'amount' => (float) CashSettlement::when(
-                $request->filled('rider_id'),
-                fn ($q) => $q->where('rider_id', $request->rider_id)
-            )->sum('amount'),
-            'orders' => (int) CashSettlement::when(
-                $request->filled('rider_id'),
-                fn ($q) => $q->where('rider_id', $request->rider_id)
-            )->sum('orders_count'),
-            'items' => (int) CashSettlement::when(
-                $request->filled('rider_id'),
-                fn ($q) => $q->where('rider_id', $request->rider_id)
-            )->sum('items_count'),
-            'count' => (int) CashSettlement::when(
-                $request->filled('rider_id'),
-                fn ($q) => $q->where('rider_id', $request->rider_id)
-            )->count(),
+            'orders' => $currencyTotals->sum('orders'),
+            'items' => $currencyTotals->sum('items'),
+            'count' => $currencyTotals->sum('count'),
         ];
 
-        return view('admin.riders.settlements', compact('settlements', 'riders', 'totals'));
+        $settlements = $query->with(['rider.user', 'collector'])->latest()->orderByDesc('id')->paginate(20)->withQueryString();
+        $cities = City::orderBy('name')->get();
+        $riders = Rider::withTrashed()->with('user')->orderBy('id')->get();
+
+        return view('admin.riders.settlements', compact('settlements', 'cities', 'riders', 'totals', 'currencyTotals', 'filters'));
     }
 
     public function history(Request $request, Rider $rider)
