@@ -3,13 +3,14 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
 {
-    use HasApiTokens, HasFactory, Notifiable;
+    use HasApiTokens, HasFactory, Notifiable, SoftDeletes;
 
     /**
      * The attributes that are mass assignable.
@@ -56,50 +57,23 @@ class User extends Authenticatable
      */
     public function isAdmin(): bool
     {
-        return $this->role === 'admin' || $this->is_super_admin;
+        return $this->role === 'admin';
     }
 
     public function isSuperAdmin(): bool
     {
-        // 1) Explicit flag from DB
-        $raw = $this->attributes['is_super_admin'] ?? null;
-        if ($raw === true || $raw === 1 || $raw === '1' || $raw === 'true' || $raw === 'yes') {
-            return true;
-        }
-        if (is_numeric($raw) && (int) $raw === 1) {
-            return true;
-        }
-
-        // 2) Casted attribute
-        if (filter_var($this->is_super_admin, FILTER_VALIDATE_BOOLEAN)) {
-            return true;
-        }
-
-        // 3) Known super admin emails (fallback)
-        $emails = [
-            'superadmin@al-monal.com'
-        ];
-        $email = strtolower(trim((string) ($this->email ?? '')));
-        if ($email !== '' && in_array($email, $emails, true)) {
-            return true;
-        }
-
-        return false;
+        return $this->isAdmin() && $this->is_super_admin;
     }
 
     public static function permissionList(): array
     {
-        return [
-            'dashboard.view' => 'Dashboard',
-            'orders.view' => 'View orders',
-            'orders.manage' => 'Create/edit/delete orders',
-            'riders.view' => 'View riders',
-            'riders.manage' => 'Manage riders',
-            'riders.settle' => 'COD collect / settlements',
-            'cities.manage' => 'Manage cities',
-            'reports.view' => 'Reports & export',
-            'admins.manage' => 'Manage sub-admins',
-        ];
+        $permissions = [];
+        foreach (config('admin_access.sections') as $key => $section) {
+            $permissions[$key] = $section['label'];
+            $permissions += $section['actions'] ?? [];
+        }
+
+        return $permissions;
     }
 
     /** Normalized permission keys array */
@@ -110,39 +84,39 @@ class User extends Authenticatable
             $decoded = json_decode($perms, true);
             $perms = is_array($decoded) ? $decoded : [];
         }
-        if (!is_array($perms)) {
-            return [];
+        $keys = is_array($perms) ? array_filter($perms, 'is_string') : [];
+        foreach (config('admin_access.legacy') as $legacy => $grants) {
+            if (in_array($legacy, $keys, true)) {
+                $keys = array_merge($keys, $grants);
+            }
         }
-        return array_values(array_filter(array_map('strval', $perms)));
+
+        return array_values(array_intersect(array_keys(self::permissionList()), $keys));
     }
 
     public function hasPermission(string $key): bool
     {
-        if ($this->isSuperAdmin()) {
-            return true;
+        if (!$this->isAdmin()) {
+            return false;
         }
-        $perms = $this->permissionKeys();
-        if (in_array('*', $perms, true)) {
-            return true;
+
+        if ($key === 'admins.manage') {
+            return $this->isSuperAdmin();
         }
-        // manage implies view for same module
-        if (in_array($key, $perms, true)) {
-            return true;
+
+        $grants = $this->isSuperAdmin() ? array_keys(self::permissionList()) : $this->permissionKeys();
+        if (!in_array($key, $grants, true)) {
+            return false;
         }
-        // orders.manage → orders.view
-        if (str_ends_with($key, '.view')) {
-            $manage = str_replace('.view', '.manage', $key);
-            if (in_array($manage, $perms, true)) {
-                return true;
+
+        foreach (config('admin_access.sections') as $page => $section) {
+            if (isset($section['actions'][$key])) {
+                return in_array($page, $grants, true);
             }
         }
-        // riders.settle also covered by riders.manage
-        if ($key === 'riders.settle' && in_array('riders.manage', $perms, true)) {
-            return true;
-        }
-        return false;
-    }
 
+        return true;
+    }
 
     /**
      * Check if user is rider
