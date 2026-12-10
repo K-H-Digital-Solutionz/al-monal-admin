@@ -22,6 +22,19 @@ class AppTheme {
         useMaterial3: true,
         scaffoldBackgroundColor: AppColors.bg,
         primaryColor: AppColors.primary,
+        hoverColor: AppColors.greenBg,
+        focusColor: const Color(0xFFC9E5DA),
+        textTheme: const TextTheme(
+          titleLarge:
+              TextStyle(color: AppColors.textDark, fontWeight: FontWeight.w700),
+          titleMedium:
+              TextStyle(color: AppColors.textDark, fontWeight: FontWeight.w700),
+        ),
+        snackBarTheme: const SnackBarThemeData(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.navy,
+          contentTextStyle: TextStyle(color: Colors.white),
+        ),
         colorScheme: ColorScheme.fromSeed(
           seedColor: AppColors.primary,
           primary: AppColors.primary,
@@ -45,14 +58,20 @@ class AppTheme {
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFFD4DCE8)),
+            borderSide: const BorderSide(color: Color(0xFF829A94)),
           ),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: AppColors.primary, width: 2),
+          ),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         ),
         outlinedButtonTheme: OutlinedButtonThemeData(
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(48, 46),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
         ),
         elevatedButtonTheme: ElevatedButtonThemeData(
@@ -60,7 +79,8 @@ class AppTheme {
             backgroundColor: AppColors.primary,
             foregroundColor: Colors.white,
             minimumSize: const Size.fromHeight(52),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
         ),
       );
